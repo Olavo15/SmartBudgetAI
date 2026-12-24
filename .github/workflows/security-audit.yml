@@ -1,0 +1,56 @@
+name: Auditoria de dependências
+
+# D8 (RELATORIO_SENIOR.md): as dependências do backend e dos workspaces
+# Rust eram travadas só por `>=`, sem lockfile, e nunca passavam por uma
+# varredura de vulnerabilidades conhecidas. Roda em todo push/PR e também
+# semanalmente, porque uma dependência pode ficar vulnerável mesmo sem
+# nenhuma mudança neste repositório (CVE nova publicada depois do fato).
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch: {}
+
+jobs:
+  pip-audit:
+    name: pip-audit (backend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Instala o ambiente travado (uv.lock)
+        run: uv sync --locked --extra dev
+      - name: pip-audit sobre o ambiente travado
+        # pillow 13.0.0 (CVE-2026-137940, DoS via ImageMath + TIFF
+        # malicioso) ainda não tem versão corrigida publicada e não é
+        # explorável aqui: só usamos `qrcode[pil]` para desenhar o QR code
+        # do cadastro de MFA, nunca para processar TIFF nem chamar
+        # ImageMath sobre imagem de origem externa. Reavaliar e remover
+        # este `--ignore-vuln` assim que houver fix release.
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940
+
+  cargo-audit:
+    name: cargo audit (${{ matrix.workspace }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # workspace raiz (apps/web, packages/app-core, packages/app-ui) e
+        # os dois workspaces Cargo independentes (ver Cargo.toml na raiz).
+        workspace: [".", "apps/desktop", "apps/mobile"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.workspace }}
+      - name: Instala cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: cargo audit
+        working-directory: ${{ matrix.workspace }}
+        run: cargo audit
