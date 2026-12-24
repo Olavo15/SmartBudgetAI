@@ -38,6 +38,27 @@ pub const DEFAULT_API_BASE_URL: &str = match option_env!("SMARTBUDGET_API_URL") 
 
 const MAIN_CSS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/main.css"));
 
+// U16: o título estático de `apps/web/Dioxus.toml` ("SmartBudget AI") serve
+// de base para a aba/favoritos, mas sem atualizar por tela o usuário não
+// sabe em qual parte do app está ao alternar entre abas abertas.
+fn view_title(view: View) -> &'static str {
+    match view {
+        View::Login => "Entrar · SmartBudget AI",
+        View::Register => "Criar conta · SmartBudget AI",
+        View::PasswordReset => "Recuperar senha · SmartBudget AI",
+        View::Dashboard => "Painel · SmartBudget AI",
+        View::Accounts => "Contas · SmartBudget AI",
+        View::Transactions => "Transações · SmartBudget AI",
+        View::Notifications => "Notificações · SmartBudget AI",
+        View::Planning => "Orçamento e metas · SmartBudget AI",
+        View::Chat => "SmartAI · SmartBudget AI",
+        View::Cards => "Cartões · SmartBudget AI",
+        View::Upcoming => "Vencimentos e dívidas · SmartBudget AI",
+        View::Reports => "Relatórios · SmartBudget AI",
+        View::Security => "Segurança · SmartBudget AI",
+    }
+}
+
 #[component]
 pub fn App(
     #[props(default)] base_url: Option<String>,
@@ -69,6 +90,7 @@ pub fn App(
 
     rsx! {
         style { {MAIN_CSS} }
+        document::Title { "{view_title(view())}" }
         if !api.is_authenticated() {
             {match view() {
                 View::Register => rsx! {
