@@ -12,7 +12,6 @@ from app.core.email import validate_email_provider_configured
 from app.core.errors import AppError
 
 logger = logging.getLogger("app.errors")
-from app.scheduler import create_scheduler
 from app.modules.accounts.routes import router as accounts_router
 from app.modules.behavior.routes import router as behavior_router
 from app.modules.cards.routes import router as cards_router
@@ -25,6 +24,7 @@ from app.modules.knowledge.routes import router as knowledge_router
 from app.modules.memory.routes import router as memory_router
 from app.modules.notifications.routes import router as notifications_router
 from app.modules.obligations.routes import router as obligations_router
+from app.modules.ops.routes import router as ops_router
 from app.modules.payments.routes import router as payments_router
 from app.modules.planning.routes import router as planning_router
 from app.modules.predictions.routes import router as predictions_router
@@ -44,13 +44,13 @@ async def lifespan(app: FastAPI):
     # A11: fora de desenvolvimento, recusa subir com SECRET_KEY/
     # RLS_APP_PASSWORD ainda no valor padrão público do repositório.
     validate_secrets_configured()
-    scheduler = create_scheduler()
-    scheduler.start()
-    app.state.scheduler = scheduler
-    try:
-        yield
-    finally:
-        scheduler.shutdown(wait=False)
+    # D6: o agendador NÃO roda mais dentro do processo da API — ver
+    # app/workers/scheduler.py. Antes, um deploy/restart/crash da API no
+    # horário exato de um job (ex.: 08:00 UTC do dia 1, o job mensal)
+    # simplesmente o perdia: não havia nenhum outro processo para rodá-lo
+    # "depois", e o próximo disparo só aconteceria no ciclo seguinte (um
+    # mês depois, no caso do job mensal).
+    yield
 
 
 app = FastAPI(title="SmartBudget AI API", version="0.1.0", lifespan=lifespan)
@@ -140,3 +140,4 @@ app.include_router(feedback_router, prefix="/api/v1")
 app.include_router(categorization_router, prefix="/api/v1")
 app.include_router(knowledge_router, prefix="/api/v1")
 app.include_router(evaluation_router, prefix="/api/v1")
+app.include_router(ops_router, prefix="/api/v1")

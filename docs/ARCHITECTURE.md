@@ -26,7 +26,7 @@ Plataforma de gestão financeira pessoal para web, desktop e mobile (Android com
 | Mobile | **Rust + Dioxus 0.7** (alvo `mobile`/Android), reaproveitando 100% das telas via `packages/app-ui` — compilado e empacotado em APK real (Android SDK/NDK instalados neste ambiente); não testado num emulador/aparelho real (sem `/dev/kvm` liberado); iOS segue não testável (exige Xcode/macOS) |
 | Persistência | PostgreSQL, SQLAlchemy, Alembic |
 | Busca textual/semântica | **Full-text search nativo do Postgres** (`tsvector`/`ts_rank`, índice GIN) — pgvector/embeddings avaliados e adiados por restrição de RAM (~5.7GB, sem GPU) |
-| Agendamento | **APScheduler em processo** (`AsyncIOScheduler`, cron diário/semanal/mensal) — Redis/Celery avaliados e **não usados**; Redis está provisionado no `docker-compose.yml` mas sem consumidor algum hoje |
+| Agendamento | **APScheduler** (`AsyncIOScheduler`, cron diário/semanal/mensal), num **worker separado da API** (D6 — `app/workers/scheduler.py`, serviço `scheduler` no `docker-compose.yml`) — um deploy/restart/crash da API não pode fazer um disparo (ex.: o mensal) deixar de rodar; execuções ficam registradas em `scheduler_runs` (`GET /ops/scheduler-runs`, admin). Redis/Celery avaliados e **não usados**; Redis está provisionado no `docker-compose.yml` mas sem consumidor algum hoje |
 | IA conversacional | **Qwen2.5 0.5B** (`qwen2.5:0.5b`), escolhido por caber no hardware disponível |
 | Inferência | **Ollama** local — vLLM não avaliado (sem GPU) |
 | Inteligência financeira | Estatística determinística com a stdlib do Python (médias móveis, erro percentual) + **River** (classificador incremental Naive Bayes de categoria) |
@@ -38,7 +38,7 @@ Rust foi escolhido para todo o frontend após o usuário rejeitar explicitamente
 
 ## 3. Arquitetura lógica (como implementada)
 
-Monólito modular para o núcleo financeiro. **Diferente da proposta original, não há outbox transacional nem fila de mensagens (Redis/Celery/workers)**: o Proactive Engine roda como jobs agendados (APScheduler) dentro do próprio processo da API, que varrem os usuários ativos e chamam os serviços diretamente — mais simples de operar no hardware disponível, ao custo de não ter um barramento de eventos reaproveitável por outros consumidores.
+Monólito modular para o núcleo financeiro. **Diferente da proposta original, não há outbox transacional nem fila de mensagens (Redis/Celery)**: o Proactive Engine roda como jobs agendados (APScheduler, cron — não orientado a eventos), que varrem os usuários ativos e chamam os serviços diretamente. Desde D6, esses jobs rodam num processo **worker dedicado**, separado da API (`app/workers/scheduler.py`) — mais simples de operar que uma fila de mensagens completa, ao custo de não ter um barramento de eventos reaproveitável por outros consumidores.
 
 ```mermaid
 flowchart TD
@@ -47,7 +47,7 @@ flowchart TD
     API --> F[Núcleo financeiro]
     API --> AI[SmartAI Orchestrator]
     F --> PG[(PostgreSQL)]
-    S[APScheduler, em processo] --> F
+    S[APScheduler, worker separado] --> F
     S --> AI
     S --> N[Notifications]
     AI --> T[Ferramentas autorizadas, somente leitura]
@@ -230,7 +230,7 @@ Dados sensíveis não ficam em cache persistente. Chaves de idempotência explí
 
 - **Senhas e sessões:** Argon2id para senhas; sessões revogáveis via token opaco hasheado (SHA-256) — como antes.
 - **MFA (TOTP, RFC 6238):** `pyotp` real, sem mocks. Fluxo completo: enroll (`POST /auth/mfa/enroll/start` gera secret + QR code), confirmação (`.../enroll/confirm` exige um código TOTP válido antes de ativar), login em duas etapas (`POST /auth/login` devolve um `challenge_token` de curta duração — 5 min, tabela `mfa_challenges` — quando `mfa_enabled`; `POST /auth/mfa/verify` troca o ticket + código pelo token de sessão de verdade), e desativação (exige o código atual). O secret TOTP é guardado criptografado em repouso (Fernet, chave derivada de `SECRET_KEY` — `app/core/crypto.py`), nunca em texto puro. Telas reais em `packages/app-ui/src/pages/security.rs` (ativar/desativar) e `login.rs` (segunda etapa); testado via 11 testes de integração com códigos TOTP genuínos (`backend/tests/integration/test_mfa_integration.py`) e via navegador real (Playwright, fluxo completo enroll→confirmar→logout→login com desafio→desativar).
-- **Row-Level Security (Postgres):** a conexão de runtime da aplicação usa uma role dedicada (`smartbudget_app`, sem privilégio de DDL, só SELECT/INSERT/UPDATE/DELETE) — distinta da role usada pelas migrações Alembic (dona das tabelas, único jeito de uma role conseguir bypassar RLS no Postgres sem `FORCE ROW LEVEL SECURITY`). Políticas (`app/core/rls.py`, migrações `407bd5db5161` e `64ee0f1e9ba6`) cobrem 19 tabelas com `user_id` direto e 8 tabelas com dono indireto (via junção, ex.: `journal_lines` → `journal_entries`). `app.current_user_id` é definido por requisição autenticada (`get_current_user`) e por job do agendador antes de qualquer consulta; sem essa variável, a política nega tudo — negação por padrão. `users`, `user_sessions` e `mfa_challenges` ficam deliberadamente fora de RLS (são consultados por e-mail/hash *antes* de se saber quem é o usuário atual — a segurança ali vem da imprevisibilidade criptográfica do hash, não de RLS). A checagem de propriedade na camada de aplicação (service layer) continua intacta como uma segunda linha de defesa independente. Testado com 5 testes dedicados que conectam como a role restrita de verdade e provam isolamento real entre usuários, negação por padrão sem contexto, e rejeição de escrita cross-user (`backend/tests/integration/test_rls_enforcement.py`).
+- **Row-Level Security (Postgres):** a conexão de runtime da aplicação usa uma role dedicada (`smartbudget_app`, sem privilégio de DDL, só SELECT/INSERT/UPDATE/DELETE) — distinta da role usada pelas migrações Alembic (dona das tabelas, único jeito de uma role conseguir bypassar RLS no Postgres sem `FORCE ROW LEVEL SECURITY`). Políticas (`app/core/rls.py`, migrações `407bd5db5161`, `64ee0f1e9ba6` e `9e1a5c6f2b47`) cobrem 20 tabelas com `user_id` direto e 7 tabelas com dono indireto (via junção, ex.: `invoices` → `credit_cards`). `journal_lines` (a maior tabela do sistema — uma linha por LINHA de lançamento, não por lançamento) tem `user_id` direto desde D3, copiado do lançamento dono por uma FK composta `(journal_entry_id, user_id)` que impede as duas colunas de divergirem — era a única tabela indireta grande o bastante para o `EXISTS`/junção pesar por linha em toda consulta. `app.current_user_id` é definido por requisição autenticada (`get_current_user`) e por job do agendador antes de qualquer consulta; sem essa variável, a política nega tudo — negação por padrão. `users`, `user_sessions` e `mfa_challenges` ficam deliberadamente fora de RLS (são consultados por e-mail/hash *antes* de se saber quem é o usuário atual — a segurança ali vem da imprevisibilidade criptográfica do hash, não de RLS). A checagem de propriedade na camada de aplicação (service layer) continua intacta como uma segunda linha de defesa independente. Testado com 7 testes dedicados que conectam como a role restrita de verdade e provam isolamento real entre usuários, negação por padrão sem contexto, rejeição de escrita cross-user e a integridade da FK composta de `journal_lines` (`backend/tests/integration/test_rls_enforcement.py`).
 - **TLS:** CA local de desenvolvimento + certificado de servidor reais, gerados por `backend/scripts/generate_dev_certs.sh` (EC P-256, SANs para `localhost`/`127.0.0.1`). Backend serve HTTPS de verdade (`uvicorn --ssl-keyfile --ssl-certfile`). O app desktop (nativo) confia explicitamente na CA local (`reqwest::ClientBuilder::add_root_certificate`, não desliga a verificação) — testado via `packages/app-core/tests/tls_trust.rs`, que prova tanto que a conexão com a CA confiada funciona quanto que, sem ela, a verificação de certificado falha de verdade (não é bypass). O navegador (alvo web) não tem como confiar automaticamente numa CA customizada sem uma ferramenta como `mkcert` (indisponível neste ambiente): o aviso de certificado autoassinado é esperado, e o passo manual de aceitá-lo uma vez está documentado em `apps/web/README.md`. Em produção, com certificado emitido por uma CA pública, esse passo some.
 
 **Ainda não implementado (gap seguinte):**
@@ -264,8 +264,9 @@ SmartBudgetAI/
 │   │   ├── modules/        # identity (inclui MFA/TOTP), accounts, transactions, obligations,
 │   │   │                   # debts, cards, payments, planning, reports, notifications,
 │   │   │                   # memory, behavior, predictions, knowledge,
-│   │   │                   # categorization, feedback, evaluation, smartai
-│   │   ├── scheduler.py    # APScheduler: jobs diário/semanal/mensal + coleta BCB
+│   │   │                   # categorization, feedback, evaluation, smartai, ops
+│   │   ├── scheduler.py    # APScheduler: jobs diário/semanal/mensal + coleta BCB + limpeza
+│   │   ├── workers/        # D6: scheduler.py roda o agendador num processo separado da API
 │   │   └── main.py
 │   ├── migrations/         # Alembic
 │   ├── scripts/            # generate_dev_certs.sh, backup_db.sh, restore_db.sh

@@ -1,3 +1,4 @@
+import functools
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -16,6 +17,7 @@ from app.modules.identity.repository import MfaChallengeRepository, PasswordRese
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.notifications.service import NotificationService
 from app.modules.obligations.service import ObligationService
+from app.modules.ops.repository import SchedulerRunRepository
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,15 @@ _AUTH_RECORDS_RETENTION = timedelta(days=7)
 # qualquer regra mensal já exista com folga quando o usuário abrir a tela,
 # sem gerar uma lista enorme de obrigações futuras de uma vez.
 _RECURRING_OBLIGATION_HORIZON_DAYS = 35
+
+# D6: segundos após o horário disparado em que o job ainda pode rodar — sem
+# isto, o default do APScheduler (1s) descarta silenciosamente qualquer
+# disparo perdido enquanto o worker estava fora do ar (ex.: durante um
+# deploy), em vez de rodá-lo assim que o worker volta. 6 horas é folgado o
+# bastante para cobrir uma indisponibilidade razoável sem fazer um job
+# "atrasado" demais ainda assim rodar (nesse caso, `coalesce=True` garante
+# só UMA execução, não uma por disparo perdido).
+_MISFIRE_GRACE_SECONDS = 6 * 60 * 60
 
 UserJobHandler = Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
 
@@ -160,36 +171,77 @@ async def run_auth_cleanup_job() -> None:
                 logger.exception("Falha ao limpar registros de autenticação vencidos.")
 
 
+async def _tracked(job_id: str, job: Callable[[], Awaitable[None]]) -> None:
+    """D6: registra em `scheduler_runs` (ver app/modules/ops) quando cada
+    disparo começou/terminou e, se falhou, a mensagem de erro — visível em
+    `GET /ops/scheduler-runs` (admin). "Alerta de falha" na prática: sem
+    isto, um job que silenciosamente deixa de rodar (ex.: o worker caiu)
+    só seria percebido pela AUSÊNCIA de um efeito esperado (ex.: nenhuma
+    obrigação recorrente gerada no mês), nunca por um sinal direto."""
+    async with async_session_factory() as session:
+        run = await SchedulerRunRepository(session).start(job_id, datetime.now(timezone.utc))
+        run_id = run.id
+        await session.commit()
+    try:
+        await job()
+    except Exception as exc:
+        async with async_session_factory() as session:
+            await SchedulerRunRepository(session).finish(
+                run_id, datetime.now(timezone.utc), status="failure", error_message=str(exc)[:2000]
+            )
+            await session.commit()
+        raise
+    else:
+        async with async_session_factory() as session:
+            await SchedulerRunRepository(session).finish(run_id, datetime.now(timezone.utc), status="success")
+            await session.commit()
+
+
 def create_scheduler() -> AsyncIOScheduler:
-    """Agendador em processo (sem infraestrutura externa) para os tiers
-    diário/semanal/mensal do Proactive Engine e a coleta agendada de
-    indicadores econômicos reais do Knowledge Engine."""
+    """D6: NÃO roda mais dentro do processo da API — chamado só pelo worker
+    separado (ver app/workers/scheduler.py), para um deploy/restart/crash
+    da API não perder nenhum disparo. Cobre os tiers diário/semanal/mensal
+    do Proactive Engine, a coleta de indicadores do Knowledge Engine e a
+    limpeza de registros de autenticação vencidos (D10)."""
     scheduler = AsyncIOScheduler(timezone="UTC")
     scheduler.add_job(
-        run_daily_job, CronTrigger(hour=6, minute=0, timezone="UTC"), id="proactive-daily", replace_existing=True
+        functools.partial(_tracked, "proactive-daily", run_daily_job),
+        CronTrigger(hour=6, minute=0, timezone="UTC"),
+        id="proactive-daily",
+        replace_existing=True,
+        misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+        coalesce=True,
     )
     scheduler.add_job(
-        run_weekly_job,
+        functools.partial(_tracked, "proactive-weekly", run_weekly_job),
         CronTrigger(day_of_week="mon", hour=7, minute=0, timezone="UTC"),
         id="proactive-weekly",
         replace_existing=True,
+        misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+        coalesce=True,
     )
     scheduler.add_job(
-        run_monthly_job,
+        functools.partial(_tracked, "proactive-monthly", run_monthly_job),
         CronTrigger(day=1, hour=8, minute=0, timezone="UTC"),
         id="proactive-monthly",
         replace_existing=True,
+        misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+        coalesce=True,
     )
     scheduler.add_job(
-        run_knowledge_refresh_job,
+        functools.partial(_tracked, "knowledge-refresh", run_knowledge_refresh_job),
         CronTrigger(hour=5, minute=0, timezone="UTC"),
         id="knowledge-refresh",
         replace_existing=True,
+        misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+        coalesce=True,
     )
     scheduler.add_job(
-        run_auth_cleanup_job,
+        functools.partial(_tracked, "auth-records-cleanup", run_auth_cleanup_job),
         CronTrigger(hour=4, minute=0, timezone="UTC"),
         id="auth-records-cleanup",
         replace_existing=True,
+        misfire_grace_time=_MISFIRE_GRACE_SECONDS,
+        coalesce=True,
     )
     return scheduler

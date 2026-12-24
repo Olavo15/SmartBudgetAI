@@ -20,6 +20,17 @@ uvicorn app.main:app --reload --port 8010 --ssl-keyfile certs/server.key --ssl-c
 
 O backend passa a servir em `https://127.0.0.1:8010`. Para rodar sem TLS (mais simples, mas não reflete produção), basta omitir as duas flags `--ssl-*`.
 
+### Agendador (jobs diário/semanal/mensal/limpeza)
+
+Processo separado da API (D6 — ver `app/workers/scheduler.py`): um deploy, restart ou crash da API não deve fazer um job agendado (ex.: o mensal, às 08:00 UTC do dia 1) deixar de rodar. Precisa estar de pé para alertas proativos, geração de obrigações recorrentes, atualização de indicadores econômicos e limpeza de sessões/desafios de MFA vencidos:
+
+```bash
+cd backend
+python -m app.workers.scheduler
+```
+
+As últimas execuções (sucesso/falha) ficam em `GET /api/v1/ops/scheduler-runs` (requer usuário administrador).
+
 ### Testes do backend
 
 ```bash

@@ -22,6 +22,7 @@ from app.modules.knowledge import models as _knowledge_models  # noqa: F401  (re
 from app.modules.memory import models as _memory_models  # noqa: F401  (register metadata)
 from app.modules.notifications import models as _notifications_models  # noqa: F401  (register metadata)
 from app.modules.obligations import models as _obligations_models  # noqa: F401  (register metadata)
+from app.modules.ops import models as _ops_models  # noqa: F401  (register metadata)
 from app.modules.payments import models as _payments_models  # noqa: F401  (register metadata)
 from app.modules.planning import models as _planning_models  # noqa: F401  (register metadata)
 from app.modules.smartai import models as _smartai_models  # noqa: F401  (register metadata)

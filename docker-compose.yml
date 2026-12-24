@@ -47,5 +47,21 @@ services:
       - ./backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
+  # D6: processo separado do `api` para os jobs agendados (ver
+  # app/workers/scheduler.py) — um deploy/restart/crash da API não deve
+  # fazer o job mensal, por exemplo, deixar de rodar no horário certo.
+  scheduler:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://smartbudget:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz do projeto}@postgres:5432/smartbudget
+      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env da raiz do projeto}@redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: python -m app.workers.scheduler
+
 volumes:
   pgdata:
