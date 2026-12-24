@@ -365,7 +365,8 @@ fn TransactionEditForm(
     let mut error = use_signal(|| None::<String>);
     let mut is_saving = use_signal(|| false);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let transaction_id = transaction.id;
         let description_value = description();
@@ -399,7 +400,7 @@ fn TransactionEditForm(
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
             label { r#for: "edit-tx-description", class: "visually-hidden", "Descrição" }
             input {
                 id: "edit-tx-description",
@@ -423,11 +424,11 @@ fn TransactionEditForm(
                 value: "{occurred_on}",
                 oninput: move |event| occurred_on.set(event.value()),
             }
-            button { disabled: is_saving(), onclick: submit, "Salvar" }
-            button { onclick: move |_| on_cancel.call(()), "Cancelar" }
+            button { r#type: "submit", disabled: is_saving(), "Salvar" }
+            button { r#type: "button", onclick: move |_| on_cancel.call(()), "Cancelar" }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -452,9 +453,10 @@ fn TransactionForm(
     });
     let mut category_id = use_signal(|| None::<Uuid>);
     let mut new_category_name = use_signal(String::new);
+    let mut occurred_on = use_signal(|| Local::now().date_naive());
     let mut kind = use_signal(|| "expense".to_string());
     let mut error = use_signal(|| None::<String>);
-    let mut suggested_category = use_signal(|| None::<(String, f64)>);
+    let mut suggested_category = use_signal(|| None::<(Uuid, String, f64)>);
     let mut is_loading = use_signal(|| false);
 
     let category_options = categories.clone();
@@ -462,7 +464,8 @@ fn TransactionForm(
     // A18: liga `is_loading` ANTES do `spawn` (síncrono, no mesmo clique) —
     // sem isso, um duplo clique dispara dois `spawn`s antes do primeiro
     // `await` sequer rodar, e os dois chegam a registrar a transação.
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
@@ -474,6 +477,7 @@ fn TransactionForm(
         let from_value = from_account();
         let to_value = to_account();
         let category_value = category_id();
+        let occurred_on_value = occurred_on();
 
         spawn(async move {
             error.set(None);
@@ -489,7 +493,7 @@ fn TransactionForm(
                 return;
             };
 
-            let occurred_on = Local::now().date_naive();
+            let occurred_on = occurred_on_value;
             let client = api.client();
 
             let result = match kind_value.as_str() {
@@ -534,6 +538,7 @@ fn TransactionForm(
                 Ok(()) => {
                     description.set(String::new());
                     amount.set(String::new());
+                    category_id.set(None);
                     suggested_category.set(None);
                     on_created.call(());
                 }
@@ -552,10 +557,11 @@ fn TransactionForm(
         spawn(async move {
             match api.client().suggest_category(&description_value).await {
                 Ok(Some(suggestion)) => {
-                    if category_id().is_none() {
-                        category_id.set(Some(suggestion.category_id));
-                    }
-                    suggested_category.set(Some((suggestion.category_name, suggestion.confidence)));
+                    suggested_category.set(Some((
+                        suggestion.category_id,
+                        suggestion.category_name,
+                        suggestion.confidence,
+                    )));
                 }
                 _ => suggested_category.set(None),
             }
@@ -575,14 +581,16 @@ fn TransactionForm(
             } else {
                 CategoryKind::Expense
             };
-            if api
-                .client()
-                .create_category(&CategoryCreateRequest { name, kind: category_kind })
-                .await
-                .is_ok()
-            {
-                new_category_name.set(String::new());
-                on_category_created.call(());
+            match api.client().create_category(&CategoryCreateRequest { name, kind: category_kind }).await {
+                Ok(created) => {
+                    new_category_name.set(String::new());
+                    // U4: seleciona a categoria recém-criada — sem isso, ela
+                    // aparecia na lista, mas o lançamento em andamento
+                    // continuava "Sem categoria" até o usuário escolhê-la de novo.
+                    category_id.set(Some(created.id));
+                    on_category_created.call(());
+                }
+                Err(err) => error.set(Some(err.to_string())),
             }
         });
     };
@@ -604,7 +612,7 @@ fn TransactionForm(
     rsx! {
         div { class: "card",
             h3 { "+ Nova transação" }
-            div { class: "form-row transaction-form-row",
+            form { onsubmit: submit, class: "form-row transaction-form-row",
                 div { class: "field",
                     span { class: "field-label", "Tipo" }
                     select {
@@ -646,6 +654,31 @@ fn TransactionForm(
                         span { class: "field-hint", "= R$ {format_brl(parsed)}" }
                     }
                 }
+                div { class: "field",
+                    label { r#for: "new-tx-date", class: "field-label", "Data" }
+                    input {
+                        id: "new-tx-date",
+                        r#type: "date",
+                        value: "{occurred_on().format(\"%Y-%m-%d\")}",
+                        oninput: move |event| {
+                            if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&event.value(), "%Y-%m-%d") {
+                                occurred_on.set(parsed);
+                            }
+                        },
+                    }
+                    button {
+                        r#type: "button",
+                        class: "link",
+                        onclick: move |_| occurred_on.set(Local::now().date_naive()),
+                        "Hoje",
+                    }
+                    button {
+                        r#type: "button",
+                        class: "link",
+                        onclick: move |_| occurred_on.set(Local::now().date_naive() - chrono::Duration::days(1)),
+                        "Ontem",
+                    }
+                }
                 if show_from_field {
                     div { class: "field",
                         span { class: "field-label", "{from_account_label(&kind_value)}" }
@@ -684,7 +717,7 @@ fn TransactionForm(
                         }
                     }
                 }
-                button { disabled: is_loading(), onclick: submit, "Registrar" }
+                button { r#type: "submit", disabled: is_loading(), "Registrar" }
             }
             if shows_category {
                 div { class: "form-row",
@@ -693,9 +726,13 @@ fn TransactionForm(
                         select {
                             id: "new-tx-category",
                             onchange: move |event| category_id.set(Uuid::parse_str(&event.value()).ok()),
-                            option { value: "", "Sem categoria" }
+                            option { value: "", selected: category_id().is_none(), "Sem categoria" }
                             for category in relevant_categories.iter() {
-                                option { value: "{category.id}", "{category.name}" }
+                                option {
+                                    value: "{category.id}",
+                                    selected: category_id() == Some(category.id),
+                                    "{category.name}",
+                                }
                             }
                         }
                     }
@@ -706,15 +743,21 @@ fn TransactionForm(
                     }
                     button { r#type: "button", onclick: create_category, "+ Categoria" }
                 }
-                if let Some((name, confidence)) = suggested_category() {
-                    p { class: "hint", "Sugestão automática: {name} ({(confidence * 100.0) as i32}% de confiança, com base em categorizações anteriores)" }
+                if let Some((suggested_id, name, confidence)) = suggested_category() {
+                    button {
+                        r#type: "button",
+                        class: "link",
+                        disabled: category_id() == Some(suggested_id),
+                        onclick: move |_| category_id.set(Some(suggested_id)),
+                        "Usar {name} ({(confidence * 100.0) as i32}% de confiança)",
+                    }
                 }
             }
             p { class: "hint",
                 "As contas disponíveis em cada campo mudam conforme o tipo de lançamento, para evitar escolher combinações inválidas."
             }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }
