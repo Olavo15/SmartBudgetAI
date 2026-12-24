@@ -37,7 +37,15 @@ pub fn CardsPage() -> Element {
                     let Some(first_card) = list.first() else {
                         return rsx! { NewCardForm { on_created: move |_| refresh.set(refresh() + 1) } };
                     };
-                    let active_id = selected_card().unwrap_or(first_card.id);
+                    // U13: se o cartão selecionado foi excluído (ou ainda
+                    // não existia na primeira carga), cai para o primeiro
+                    // da lista atual em vez de continuar tentando mostrar
+                    // um `card_id` que não existe mais — sem isto, excluir
+                    // o cartão aberto deixava a aba selecionada visível e
+                    // o detalhe mostrando "Erro: Cartão não encontrado.".
+                    let active_id = selected_card()
+                        .filter(|id| list.iter().any(|c| c.id == *id))
+                        .unwrap_or(first_card.id);
                     rsx! {
                         div { class: "form-row",
                             for card in list.iter() {
@@ -245,7 +253,15 @@ fn CardDetail(card_id: Uuid, refresh_signal: Signal<u32>) -> Element {
                 CardOverviewView {
                     overview: data.clone(),
                     refresh_token: local_refresh(),
-                    on_changed: move |_| local_refresh.set(local_refresh() + 1),
+                    // U13: renomear/excluir/arquivar um cartão só atualizava
+                    // este detalhe (`local_refresh`) — a aba lá em cima, que
+                    // lê o nome da lista carregada por `CardsPage`, nunca
+                    // era avisada e continuava mostrando o nome antigo (ou
+                    // o cartão já excluído).
+                    on_changed: move |_| {
+                        local_refresh.set(local_refresh() + 1);
+                        refresh_signal.set(refresh_signal() + 1);
+                    },
                 }
             },
         }}
@@ -455,12 +471,17 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
                 title: "Compras na fatura atual".to_string(),
             }
             PayInvoiceForm { on_pay: pay_invoice, pending: is_paying() }
-            if let Some(message) = pay_error() {
-                p { class: "error", "{message}" }
-            }
-            if pay_success() {
-                p { class: "success", "Fatura paga com sucesso." }
-            }
+        }
+        // U13: fora do `if let Some(invoice)` acima de propósito — pagar a
+        // ÚNICA fatura em aberto faz `overview.current_invoice` virar `None`
+        // no mesmo refresh que mostraria a confirmação, e a mensagem
+        // desaparecia junto com o bloco inteiro antes do usuário conseguir
+        // vê-la.
+        if let Some(message) = pay_error() {
+            p { class: "error", role: "alert", "{message}" }
+        }
+        if pay_success() {
+            p { class: "success", "Fatura paga com sucesso." }
         }
     }
 }

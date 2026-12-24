@@ -24,6 +24,24 @@ async def _setup(db_session: AsyncSession, email: str):
 
 
 @pytest.mark.asyncio
+async def test_archived_card_rejects_new_purchase(db_session: AsyncSession):
+    """U13: um cartão arquivado não podia continuar aceitando compras novas
+    — antes não havia checagem nenhuma do lado do servidor."""
+    user, ledger, liability, expense = await _setup(db_session, "card-archived@example.com")
+    cards = CardService(db_session)
+
+    card = await cards.create_card(
+        user.id, "Nubank", Decimal("2000.00"), closing_day=10, due_day=18, liability_account_id=liability.id
+    )
+    await cards.update_card(user.id, card.id, is_active=False)
+
+    with pytest.raises(ValidationAppError):
+        await cards.register_purchase(
+            user.id, card.id, "Compra depois de arquivar", date(2026, 11, 20), Decimal("50.00"), expense.id
+        )
+
+
+@pytest.mark.asyncio
 async def test_purchase_recognizes_expense_and_liability_immediately(db_session: AsyncSession):
     user, ledger, liability, expense = await _setup(db_session, "card-a@example.com")
     cards = CardService(db_session)

@@ -64,6 +64,10 @@ class TransactionService:
     ) -> Transaction:
         if category_id is not None:
             await self._get_owned_category(user_id, category_id)
+        # U13: contas arquivadas não aceitam lançamento novo (checagem só
+        # do lado do servidor antes era inexistente).
+        await self._ledger.assert_account_active(user_id, from_account_id)
+        await self._ledger.assert_account_active(user_id, expense_account_id)
 
         entry = await self._ledger.post_entry(
             user_id,
@@ -97,6 +101,8 @@ class TransactionService:
     ) -> Transaction:
         if category_id is not None:
             await self._get_owned_category(user_id, category_id)
+        await self._ledger.assert_account_active(user_id, to_account_id)
+        await self._ledger.assert_account_active(user_id, income_account_id)
 
         entry = await self._ledger.post_entry(
             user_id,
@@ -131,6 +137,8 @@ class TransactionService:
             validate_transfer(from_account_id, to_account_id)
         except InvalidTransferError as exc:
             raise ValidationAppError(str(exc)) from exc
+        await self._ledger.assert_account_active(user_id, from_account_id)
+        await self._ledger.assert_account_active(user_id, to_account_id)
 
         entry = await self._ledger.post_entry(
             user_id,

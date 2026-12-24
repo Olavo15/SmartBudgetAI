@@ -251,6 +251,19 @@ class LedgerService:
             for account in accounts
         }
 
+    async def assert_account_active(self, user_id: uuid.UUID, account_id: uuid.UUID) -> Account:
+        """U13: uma conta arquivada continuava aceitando lançamentos novos —
+        a tela só deixa de OFERECER contas arquivadas em alguns formulários,
+        sem nenhuma validação do lado do servidor. Usado só em fluxos que
+        criam lançamento NOVO (ex.: TransactionService.record_expense) —
+        não em estornos, que precisam continuar postando contra as MESMAS
+        contas do lançamento original mesmo que tenham sido arquivadas
+        depois."""
+        account = await self.get_account(user_id, account_id)
+        if not account.is_active:
+            raise ValidationAppError(f'A conta "{account.name}" está arquivada e não aceita novos lançamentos.')
+        return account
+
     async def earliest_activity_month(self, user_id: uuid.UUID) -> date | None:
         """U5: mês (primeiro dia) do primeiro lançamento do usuário, ou
         `None` se ainda não houver nenhum."""

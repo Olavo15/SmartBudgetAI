@@ -25,6 +25,20 @@ async def _setup(db_session: AsyncSession, email: str):
 
 
 @pytest.mark.asyncio
+async def test_archived_account_rejects_new_expense(db_session: AsyncSession):
+    """U13: uma conta arquivada continuava aceitando lançamentos novos —
+    sem checagem nenhuma do lado do servidor antes desta correção."""
+    user, ledger, wallet, _, _, groceries = await _setup(db_session, "tx-archived@example.com")
+    await ledger.update_account(user.id, wallet.id, is_active=False)
+    transactions = TransactionService(db_session)
+
+    with pytest.raises(ValidationAppError):
+        await transactions.record_expense(
+            user.id, "Compra depois de arquivar", date(2026, 11, 20), Decimal("50.00"), wallet.id, groceries.id
+        )
+
+
+@pytest.mark.asyncio
 async def test_record_income_updates_balances_and_kind(db_session: AsyncSession):
     user, ledger, wallet, _, salary, _ = await _setup(db_session, "tx-a@example.com")
     transactions = TransactionService(db_session)

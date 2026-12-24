@@ -242,6 +242,11 @@ class CardService:
             raise NotFoundError("Cartão não encontrado.")
         if card.user_id != user_id:
             raise ForbiddenError("Cartão não pertence ao usuário.")
+        # U13: um cartão arquivado continuava aceitando compras novas — a
+        # tela só "esconde" cartões arquivados em alguns lugares, não
+        # impede escrever neles.
+        if not card.is_active:
+            raise ValidationAppError("Este cartão está arquivado e não aceita novas compras.")
         if installments_count <= 0:
             raise ValidationAppError("Número de parcelas deve ser positivo.")
 
