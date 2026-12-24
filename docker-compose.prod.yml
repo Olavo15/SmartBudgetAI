@@ -1,0 +1,13 @@
+# A11: compose de produção — sem `--reload` (que recarrega a cada
+# alteração de arquivo, incluindo as da própria imagem) nem o bind mount
+# de `./backend:/app` (que sobrescreve o código da imagem já construída
+# pelo do host, derrotando o propósito de built-time imutável de uma
+# imagem de produção). Uso: `docker compose -f docker-compose.yml
+# -f docker-compose.prod.yml up -d`.
+services:
+  api:
+    environment:
+      ENVIRONMENT: production
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?defina FORWARDED_ALLOW_IPS (IP/host do proxy reverso de verdade) no .env da raiz do projeto}
+    volumes: !reset []
+    command: []

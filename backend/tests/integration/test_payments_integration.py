@@ -1,0 +1,263 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import ValidationAppError
+from app.modules.accounts.domain import AccountType
+from app.modules.accounts.service import LedgerService
+from app.modules.cards.domain import InvoiceStatus
+from app.modules.cards.service import CardService
+from app.modules.debts.domain import DebtStatus
+from app.modules.debts.service import DebtService
+from app.modules.identity.service import IdentityService
+from app.modules.obligations.domain import ObligationStatus
+from app.modules.obligations.service import ObligationService
+from app.modules.payments.domain import PaymentTargetType
+from app.modules.payments.service import AllocationInput, PaymentService
+
+
+async def _setup(db_session: AsyncSession, email: str):
+    identity = IdentityService(db_session)
+    user = await identity.register(email, "s3nha-forte", "Teste")
+    ledger = LedgerService(db_session)
+    cash = await ledger.create_account(user.id, "Conta corrente", AccountType.ASSET)
+    return user, ledger, cash
+
+
+@pytest.mark.asyncio
+async def test_paying_obligation_in_full_settles_it_and_moves_cash(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-a@example.com")
+    expense = await ledger.create_account(user.id, "Aluguel", AccountType.EXPENSE)
+    liability = await ledger.create_account(user.id, "Contas a pagar", AccountType.LIABILITY)
+
+    obligations = ObligationService(db_session)
+    obligation = await obligations.create_obligation(
+        user.id, "Aluguel", Decimal("1200.00"), date(2026, 11, 30), expense.id, liability.id
+    )
+
+    payments = PaymentService(db_session)
+    await payments.register_payment(
+        user.id,
+        "Pagamento do aluguel",
+        date(2026, 11, 30),
+        cash.id,
+        [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("1200.00"))],
+    )
+
+    assert await ledger.get_balance(user.id, cash.id) == Decimal("-1200.00")
+    assert await ledger.get_balance(user.id, liability.id) == Decimal("0.00")
+    assert await ledger.get_balance(user.id, expense.id) == Decimal("1200.00")
+
+    obligation = await obligations.get_obligation(user.id, obligation.id)
+    assert obligation.status == ObligationStatus.PAID
+
+
+@pytest.mark.asyncio
+async def test_paying_obligation_twice_is_rejected(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-b@example.com")
+    expense = await ledger.create_account(user.id, "Luz", AccountType.EXPENSE)
+    liability = await ledger.create_account(user.id, "Contas a pagar", AccountType.LIABILITY)
+
+    obligations = ObligationService(db_session)
+    obligation = await obligations.create_obligation(
+        user.id, "Luz", Decimal("200.00"), date(2026, 11, 30), expense.id, liability.id
+    )
+
+    payments = PaymentService(db_session)
+    await payments.register_payment(
+        user.id,
+        "Pagamento da luz",
+        date(2026, 11, 30),
+        cash.id,
+        [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("200.00"))],
+    )
+
+    with pytest.raises(ValidationAppError):
+        await payments.register_payment(
+            user.id,
+            "Pagamento duplicado",
+            date(2026, 12, 1),
+            cash.id,
+            [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("200.00"))],
+        )
+
+
+@pytest.mark.asyncio
+async def test_overpaying_obligation_is_rejected(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-c@example.com")
+    expense = await ledger.create_account(user.id, "Internet", AccountType.EXPENSE)
+    liability = await ledger.create_account(user.id, "Contas a pagar", AccountType.LIABILITY)
+
+    obligations = ObligationService(db_session)
+    obligation = await obligations.create_obligation(
+        user.id, "Internet", Decimal("100.00"), date(2026, 11, 30), expense.id, liability.id
+    )
+
+    payments = PaymentService(db_session)
+    with pytest.raises(ValidationAppError):
+        await payments.register_payment(
+            user.id,
+            "Pagamento maior que o devido",
+            date(2026, 11, 30),
+            cash.id,
+            [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("150.00"))],
+        )
+
+
+@pytest.mark.asyncio
+async def test_paying_debt_installment_splits_principal_and_interest(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-d@example.com")
+    debt_liability = await ledger.create_account(user.id, "Empréstimo", AccountType.LIABILITY)
+    interest_expense = await ledger.create_account(user.id, "Juros pagos", AccountType.EXPENSE)
+
+    debts = DebtService(db_session)
+    debt = await debts.create_debt(
+        user.id,
+        "Empréstimo com juros",
+        Decimal("900.00"),
+        3,
+        date(2026, 12, 1),
+        cash.id,
+        debt_liability.id,
+        total_interest=Decimal("90.00"),
+        interest_expense_account_id=interest_expense.id,
+    )
+    installments = await debts.list_installments(user.id, debt.id)
+    first = installments[0]
+    total_due = first.principal_component + first.interest_component
+
+    cash_balance_before = await ledger.get_balance(user.id, cash.id)
+
+    payments = PaymentService(db_session)
+    await payments.register_payment(
+        user.id,
+        "Pagamento da 1a parcela",
+        date(2026, 12, 1),
+        cash.id,
+        [AllocationInput(PaymentTargetType.DEBT_INSTALLMENT, first.id, total_due)],
+    )
+
+    assert await ledger.get_balance(user.id, cash.id) == cash_balance_before - total_due
+    assert await ledger.get_balance(user.id, interest_expense.id) == first.interest_component
+    assert await ledger.get_balance(user.id, debt_liability.id) == Decimal("900.00") - first.principal_component
+
+
+@pytest.mark.asyncio
+async def test_paying_all_debt_installments_settles_the_debt(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-e@example.com")
+    debt_liability = await ledger.create_account(user.id, "Empréstimo curto", AccountType.LIABILITY)
+
+    debts = DebtService(db_session)
+    debt = await debts.create_debt(
+        user.id, "Empréstimo curto", Decimal("200.00"), 2, date(2026, 12, 1), cash.id, debt_liability.id
+    )
+    installments = await debts.list_installments(user.id, debt.id)
+
+    payments = PaymentService(db_session)
+    for installment in installments:
+        await payments.register_payment(
+            user.id,
+            f"Pagamento parcela {installment.installment_number}",
+            installment.due_date,
+            cash.id,
+            [AllocationInput(PaymentTargetType.DEBT_INSTALLMENT, installment.id, installment.principal_component)],
+        )
+
+    debt = await debts.get_debt(user.id, debt.id)
+    assert debt.status == DebtStatus.SETTLED
+    assert await ledger.get_balance(user.id, debt_liability.id) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_paying_invoice_settles_all_its_installments(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-f@example.com")
+    card_liability = await ledger.create_account(user.id, "Cartão", AccountType.LIABILITY)
+    expense = await ledger.create_account(user.id, "Compras", AccountType.EXPENSE)
+
+    cards = CardService(db_session)
+    card = await cards.create_card(
+        user.id, "Nubank", Decimal("1000.00"), closing_day=10, due_day=18, liability_account_id=card_liability.id
+    )
+    await cards.register_purchase(
+        user.id, card.id, "Compra única", date(2026, 11, 5), Decimal("250.00"), expense.id
+    )
+    invoices = await cards.list_invoices(user.id, card.id)
+    invoice = invoices[0]
+    outstanding = await cards.invoice_outstanding_amount(user.id, invoice.id)
+
+    payments = PaymentService(db_session)
+    await payments.register_payment(
+        user.id,
+        "Pagamento da fatura",
+        invoice.due_date,
+        cash.id,
+        [AllocationInput(PaymentTargetType.INVOICE, invoice.id, outstanding)],
+    )
+
+    invoice = await cards.get_invoice(user.id, invoice.id)
+    assert invoice.status == InvoiceStatus.PAID
+    assert await ledger.get_balance(user.id, card_liability.id) == Decimal("0.00")
+    assert await cards.available_limit(user.id, card.id) == Decimal("1000.00")
+
+
+@pytest.mark.asyncio
+async def test_single_payment_can_allocate_across_multiple_targets(db_session: AsyncSession):
+    user, ledger, cash = await _setup(db_session, "pay-g@example.com")
+    expense_a = await ledger.create_account(user.id, "Água", AccountType.EXPENSE)
+    liability_a = await ledger.create_account(user.id, "Contas a pagar A", AccountType.LIABILITY)
+    expense_b = await ledger.create_account(user.id, "Gás", AccountType.EXPENSE)
+    liability_b = await ledger.create_account(user.id, "Contas a pagar B", AccountType.LIABILITY)
+
+    obligations = ObligationService(db_session)
+    water = await obligations.create_obligation(
+        user.id, "Água", Decimal("80.00"), date(2026, 11, 30), expense_a.id, liability_a.id
+    )
+    gas = await obligations.create_obligation(
+        user.id, "Gás", Decimal("45.00"), date(2026, 11, 30), expense_b.id, liability_b.id
+    )
+
+    payments = PaymentService(db_session)
+    payment = await payments.register_payment(
+        user.id,
+        "Pagamento combinado",
+        date(2026, 11, 30),
+        cash.id,
+        [
+            AllocationInput(PaymentTargetType.OBLIGATION, water.id, Decimal("80.00")),
+            AllocationInput(PaymentTargetType.OBLIGATION, gas.id, Decimal("45.00")),
+        ],
+    )
+
+    assert payment.total_amount == Decimal("125.00")
+    assert await ledger.get_balance(user.id, cash.id) == Decimal("-125.00")
+    water = await obligations.get_obligation(user.id, water.id)
+    gas = await obligations.get_obligation(user.id, gas.id)
+    assert water.status == ObligationStatus.PAID
+    assert gas.status == ObligationStatus.PAID
+
+
+@pytest.mark.asyncio
+async def test_register_payment_rejects_non_asset_source_account(db_session: AsyncSession):
+    """Regressão B3: a tela de "Pagar fatura" oferecia qualquer conta como
+    origem do pagamento, inclusive passivos/despesas/receitas — o backend
+    precisa recusar uma origem que não seja dinheiro de verdade (ativo)."""
+    user, ledger, _cash = await _setup(db_session, "pay-e@example.com")
+    expense = await ledger.create_account(user.id, "Aluguel", AccountType.EXPENSE)
+    liability = await ledger.create_account(user.id, "Contas a pagar", AccountType.LIABILITY)
+
+    obligations = ObligationService(db_session)
+    obligation = await obligations.create_obligation(
+        user.id, "Aluguel", Decimal("1200.00"), date(2026, 11, 30), expense.id, liability.id
+    )
+
+    payments = PaymentService(db_session)
+    with pytest.raises(ValidationAppError):
+        await payments.register_payment(
+            user.id,
+            "Pagamento indevido",
+            date(2026, 11, 30),
+            expense.id,
+            [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("1200.00"))],
+        )

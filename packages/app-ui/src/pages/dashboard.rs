@@ -1,0 +1,239 @@
+use app_core::types::{CashflowWeek, DashboardResponse, MonthSummaryResponse};
+use chrono::{Datelike, Local, Timelike};
+use dioxus::prelude::*;
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
+
+use crate::api_state::ApiState;
+use crate::date_fmt::{month_full_pt, weekday_full_pt};
+use crate::view::View;
+
+fn greeting(hour: u32) -> &'static str {
+    if hour < 12 {
+        "Bom dia!"
+    } else if hour < 18 {
+        "Boa tarde!"
+    } else {
+        "Boa noite!"
+    }
+}
+
+#[component]
+pub fn DashboardPage(on_navigate: EventHandler<View>) -> Element {
+    let api = use_context::<ApiState>();
+
+    let dashboard = use_resource(move || {
+        let api = api.clone();
+        async move { api.client().dashboard().await }
+    });
+    let budget = use_resource(move || {
+        let api = api.clone();
+        async move { api.client().planning_summary(Local::now().date_naive().with_day(1).unwrap()).await }
+    });
+
+    let now = Local::now();
+    let today_label = format!(
+        "{}, {} de {}",
+        weekday_full_pt(now.weekday()),
+        now.day(),
+        month_full_pt(now.month())
+    );
+
+    rsx! {
+        div { class: "dash-header",
+            div {
+                p { class: "dash-date", "{today_label}" }
+                h2 { class: "dash-title", "{greeting(now.hour())} Aqui está o resumo do seu mês." }
+            }
+            button { class: "btn-accent", onclick: move |_| on_navigate.call(View::Transactions), "+ Nova transação" }
+        }
+
+        {match &*dashboard.read() {
+            None => rsx! { p { "Carregando..." } },
+            Some(Err(err)) => rsx! { p { class: "error", "Erro ao carregar: {err}" } },
+            Some(Ok(data)) => rsx! {
+                DashboardContent {
+                    data: data.clone(),
+                    budget: budget.read().clone(),
+                    on_navigate,
+                }
+            },
+        }}
+    }
+}
+
+#[component]
+fn DashboardContent(
+    data: DashboardResponse,
+    budget: Option<Result<MonthSummaryResponse, app_core::ApiError>>,
+    on_navigate: EventHandler<View>,
+) -> Element {
+    let next_invoice_due = data
+        .open_invoices
+        .next_due_date
+        .map(|d| d.format("%d/%m").to_string())
+        .unwrap_or_else(|| "—".to_string());
+
+    rsx! {
+        div { class: "summary-cards",
+            div { class: "card",
+                p { class: "card-label", "Patrimônio líquido" }
+                p { class: "amount", "R$ {data.net_worth.net_worth}" }
+            }
+            div { class: "card",
+                p { class: "card-label", "Receitas do mês" }
+                p { class: "amount positive", "R$ {data.month_income}" }
+            }
+            div { class: "card",
+                p { class: "card-label", "Despesas do mês" }
+                p { class: "amount negative", "R$ {data.month_expense}" }
+            }
+            div { class: "card",
+                p { class: "card-label", "Faturas abertas" }
+                p { class: "amount", "R$ {data.open_invoices.total}" }
+                p { class: "hint", "{data.open_invoices.card_count} cartão(ões) · vence {next_invoice_due}" }
+            }
+        }
+
+        div { class: "dash-grid",
+            div { class: "card chart-card",
+                div { class: "card-header-row",
+                    h3 { "Saídas previstas por semana" }
+                    span { class: "hint", "Obrigações, parcelas e faturas conhecidas" }
+                }
+                CashflowChart { weeks: data.cashflow_weeks.clone() }
+                p { class: "hint", "Soma apenas compromissos já cadastrados; não projeta receitas futuras." }
+            }
+
+            div { class: "card budget-card",
+                div { class: "card-header-row",
+                    h3 { "Orçamento do mês" }
+                    button { class: "link-button", onclick: move |_| on_navigate.call(View::Planning), "Gerenciar" }
+                }
+                {match budget {
+                    None => rsx! { p { "Carregando..." } },
+                    Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
+                    Some(Ok(summary)) => rsx! { BudgetSummaryWidget { summary } },
+                }}
+            }
+        }
+
+        div { class: "card",
+            h3 { "Próximos vencimentos" }
+            if data.upcoming.is_empty() {
+                p { "Nada por aqui." }
+                p { class: "hint", "Ainda não há contas, cartões ou obrigações cadastradas aqui." }
+                button {
+                    class: "link-button",
+                    onclick: move |_| on_navigate.call(View::Accounts),
+                    "Cadastrar minha primeira conta",
+                }
+            } else {
+                ul { class: "upcoming-list",
+                    for item in data.upcoming.iter() {
+                        li {
+                            key: "{item.id}",
+                            class: if item.is_overdue { "upcoming-item overdue" } else { "upcoming-item" },
+                            span { class: "upcoming-name", "{item.name}" }
+                            span { class: "upcoming-amount", "R$ {item.amount}" }
+                            span { class: "upcoming-date", "{item.due_date.format(\"%d/%m\")}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CashflowChart(weeks: Vec<CashflowWeek>) -> Element {
+    let max_amount = weeks
+        .iter()
+        .map(|w| w.amount)
+        .fold(Decimal::ZERO, |acc, v| if v > acc { v } else { acc });
+
+    rsx! {
+        div { class: "cashflow-chart",
+            for week in weeks.iter() {
+                div { class: "cashflow-bar-wrap",
+                    span { class: "cashflow-amount", "R$ {week.amount}" }
+                    div {
+                        class: "cashflow-bar",
+                        style: "height: {bar_height(week.amount, max_amount)}%",
+                    }
+                    span { class: "cashflow-label", "{week.week_label}" }
+                }
+            }
+        }
+    }
+}
+
+fn bar_height(amount: Decimal, max_amount: Decimal) -> i64 {
+    if max_amount <= Decimal::ZERO {
+        return 4;
+    }
+    let ratio = (amount / max_amount) * Decimal::from(100);
+    ratio.round().to_i64().unwrap_or(4).max(4)
+}
+
+#[component]
+fn BudgetSummaryWidget(summary: MonthSummaryResponse) -> Element {
+    rsx! {
+        div { class: "budget-summary",
+            div {
+                class: "budget-gauge",
+                style: "--pct: {summary.percent_used.min(rust_decimal::Decimal::from(100))}",
+                span { "{summary.percent_used}%" }
+            }
+            div { class: "budget-totals",
+                p { "Orçado: " strong { "R$ {summary.budgeted_total}" } }
+                p { "Gasto: " strong { "R$ {summary.spent_total}" } }
+                p { "Disponível: " strong { "R$ {summary.available}" } }
+            }
+        }
+        if summary.categories.is_empty() {
+            p { class: "hint", "Nenhum orçamento definido para este mês." }
+        } else {
+            div { class: "budget-categories",
+                for category in summary.categories.iter() {
+                    div { class: "budget-category-row",
+                        div { class: "budget-category-label",
+                            span { "{category.category_name}" }
+                            span { "R$ {category.spent} / {category.budgeted_amount}" }
+                        }
+                        div { class: "progress-track",
+                            div {
+                                class: match category.status {
+                                    app_core::types::BudgetStatus::Ok => "progress-fill ok",
+                                    app_core::types::BudgetStatus::Warning => "progress-fill warning",
+                                    app_core::types::BudgetStatus::Over => "progress-fill over",
+                                },
+                                style: "width: {progress_width(category.spent, category.budgeted_amount)}%",
+                            }
+                        }
+                        if category.status == app_core::types::BudgetStatus::Over {
+                            p { class: "budget-warning",
+                                "{category.category_name} passou do orçamento em R$ {category.spent - category.budgeted_amount}"
+                            }
+                        } else if category.status == app_core::types::BudgetStatus::Warning {
+                            p { class: "budget-warning",
+                                "Perto do limite: faltam R$ {category.budgeted_amount - category.spent}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn progress_width(spent: Decimal, budgeted: Decimal) -> i64 {
+    if budgeted <= Decimal::ZERO {
+        return 100;
+    }
+    ((spent / budgeted) * Decimal::from(100))
+        .round()
+        .to_i64()
+        .unwrap_or(0)
+        .clamp(0, 100)
+}

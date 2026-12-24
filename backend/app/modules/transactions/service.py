@@ -1,0 +1,414 @@
+import uuid
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import ForbiddenError, NotFoundError, ValidationAppError
+from app.modules.accounts.domain import AccountType
+from app.modules.accounts.service import LedgerService, PostedLine
+from app.modules.transactions.domain import InvalidTransferError, TransactionKind, validate_transfer
+from app.modules.transactions.models import Category, CategoryKind, Transaction
+from app.modules.transactions.repository import CategoryRepository, TransactionRepository
+
+
+@dataclass(frozen=True)
+class TransactionDetail:
+    transaction: Transaction
+    description: str
+    occurred_on: date
+    amount: Decimal
+    currency: str
+    category_name: str | None
+    account_label: str
+
+
+class TransactionService:
+    def __init__(self, session: AsyncSession) -> None:
+        self._db = session
+        self._categories = CategoryRepository(session)
+        self._transactions = TransactionRepository(session)
+        self._ledger = LedgerService(session)
+
+    async def create_category(self, user_id: uuid.UUID, name: str, kind: CategoryKind) -> Category:
+        category = Category(user_id=user_id, name=name, kind=kind)
+        self._categories.add(category)
+        await self._db.flush()
+        return category
+
+    async def list_categories(self, user_id: uuid.UUID) -> list[Category]:
+        return await self._categories.list_for_user(user_id)
+
+    async def _get_owned_category(self, user_id: uuid.UUID, category_id: uuid.UUID) -> Category:
+        category = await self._categories.get_by_id(category_id)
+        if category is None:
+            raise NotFoundError("Categoria não encontrada.")
+        if category.user_id != user_id:
+            raise ForbiddenError("Categoria não pertence ao usuário.")
+        return category
+
+    async def record_expense(
+        self,
+        user_id: uuid.UUID,
+        description: str,
+        occurred_on: date,
+        amount: Decimal,
+        from_account_id: uuid.UUID,
+        expense_account_id: uuid.UUID,
+        category_id: uuid.UUID | None = None,
+        currency: str = "BRL",
+    ) -> Transaction:
+        if category_id is not None:
+            await self._get_owned_category(user_id, category_id)
+
+        entry = await self._ledger.post_entry(
+            user_id,
+            description,
+            occurred_on,
+            lines=[
+                PostedLine(expense_account_id, amount, currency),
+                PostedLine(from_account_id, -amount, currency),
+            ],
+        )
+        transaction = Transaction(
+            user_id=user_id,
+            journal_entry_id=entry.id,
+            category_id=category_id,
+            kind=TransactionKind.EXPENSE,
+        )
+        self._transactions.add(transaction)
+        await self._db.flush()
+        return transaction
+
+    async def record_income(
+        self,
+        user_id: uuid.UUID,
+        description: str,
+        occurred_on: date,
+        amount: Decimal,
+        to_account_id: uuid.UUID,
+        income_account_id: uuid.UUID,
+        category_id: uuid.UUID | None = None,
+        currency: str = "BRL",
+    ) -> Transaction:
+        if category_id is not None:
+            await self._get_owned_category(user_id, category_id)
+
+        entry = await self._ledger.post_entry(
+            user_id,
+            description,
+            occurred_on,
+            lines=[
+                PostedLine(to_account_id, amount, currency),
+                PostedLine(income_account_id, -amount, currency),
+            ],
+        )
+        transaction = Transaction(
+            user_id=user_id,
+            journal_entry_id=entry.id,
+            category_id=category_id,
+            kind=TransactionKind.INCOME,
+        )
+        self._transactions.add(transaction)
+        await self._db.flush()
+        return transaction
+
+    async def record_transfer(
+        self,
+        user_id: uuid.UUID,
+        description: str,
+        occurred_on: date,
+        amount: Decimal,
+        from_account_id: uuid.UUID,
+        to_account_id: uuid.UUID,
+        currency: str = "BRL",
+    ) -> Transaction:
+        try:
+            validate_transfer(from_account_id, to_account_id)
+        except InvalidTransferError as exc:
+            raise ValidationAppError(str(exc)) from exc
+
+        entry = await self._ledger.post_entry(
+            user_id,
+            description,
+            occurred_on,
+            lines=[
+                PostedLine(to_account_id, amount, currency),
+                PostedLine(from_account_id, -amount, currency),
+            ],
+        )
+        transaction = Transaction(
+            user_id=user_id,
+            journal_entry_id=entry.id,
+            category_id=None,
+            kind=TransactionKind.TRANSFER,
+        )
+        self._transactions.add(transaction)
+        await self._db.flush()
+        return transaction
+
+    async def list_transactions(self, user_id: uuid.UUID) -> list[Transaction]:
+        return await self._transactions.list_for_user(user_id)
+
+    async def get_detail(self, user_id: uuid.UUID, transaction: Transaction) -> TransactionDetail:
+        entry = await self._ledger.get_entry(user_id, transaction.journal_entry_id)
+
+        positive_account = None
+        negative_account = None
+        non_cash_amount: Decimal | None = None
+        currency = "BRL"
+        for line in entry.lines:
+            account = await self._ledger.get_account(user_id, line.account_id)
+            currency = line.currency
+            if line.amount > 0:
+                positive_account = account
+            else:
+                negative_account = account
+            if account.type not in (AccountType.ASSET, AccountType.LIABILITY):
+                non_cash_amount = abs(line.amount)
+
+        if transaction.kind == TransactionKind.TRANSFER:
+            amount = abs(entry.lines[0].amount) if entry.lines else Decimal("0")
+            account_label = (
+                f"{negative_account.name} → {positive_account.name}"
+                if negative_account and positive_account
+                else ""
+            )
+        elif transaction.kind == TransactionKind.INCOME:
+            amount = non_cash_amount or Decimal("0")
+            account_label = positive_account.name if positive_account else ""
+        else:
+            amount = non_cash_amount or Decimal("0")
+            account_label = negative_account.name if negative_account else ""
+
+        category = (
+            await self._get_owned_category(user_id, transaction.category_id)
+            if transaction.category_id
+            else None
+        )
+
+        return TransactionDetail(
+            transaction=transaction,
+            description=entry.description,
+            occurred_on=entry.occurred_on,
+            amount=amount,
+            currency=currency,
+            category_name=category.name if category else None,
+            account_label=account_label,
+        )
+
+    async def list_transactions_detailed(self, user_id: uuid.UUID) -> list[TransactionDetail]:
+        """Mesmo resultado de chamar get_detail() para cada transação, mas
+        numa única query com JOIN (lançamento + linhas + contas), em vez de
+        buscar o lançamento e cada conta transação por transação."""
+        rows = await self._transactions.list_with_ledger_data(user_id)
+
+        order: list[uuid.UUID] = []
+        by_transaction: dict[uuid.UUID, dict] = {}
+        for transaction, entry, line, account in rows:
+            bucket = by_transaction.get(transaction.id)
+            if bucket is None:
+                bucket = {"transaction": transaction, "entry": entry, "lines": []}
+                by_transaction[transaction.id] = bucket
+                order.append(transaction.id)
+            bucket["lines"].append((line, account))
+
+        category_ids = [
+            by_transaction[tid]["transaction"].category_id
+            for tid in order
+            if by_transaction[tid]["transaction"].category_id is not None
+        ]
+        categories_by_id = {c.id: c for c in await self._categories.list_by_ids(category_ids)}
+
+        details: list[TransactionDetail] = []
+        for transaction_id in order:
+            bucket = by_transaction[transaction_id]
+            transaction: Transaction = bucket["transaction"]
+            entry = bucket["entry"]
+
+            positive_account = None
+            negative_account = None
+            non_cash_amount: Decimal | None = None
+            currency = "BRL"
+            for line, account in bucket["lines"]:
+                currency = line.currency
+                if line.amount > 0:
+                    positive_account = account
+                else:
+                    negative_account = account
+                if account.type not in (AccountType.ASSET, AccountType.LIABILITY):
+                    non_cash_amount = abs(line.amount)
+
+            if transaction.kind == TransactionKind.TRANSFER:
+                amount = abs(bucket["lines"][0][0].amount) if bucket["lines"] else Decimal("0")
+                account_label = (
+                    f"{negative_account.name} → {positive_account.name}"
+                    if negative_account and positive_account
+                    else ""
+                )
+            elif transaction.kind == TransactionKind.INCOME:
+                amount = non_cash_amount or Decimal("0")
+                account_label = positive_account.name if positive_account else ""
+            else:
+                amount = non_cash_amount or Decimal("0")
+                account_label = negative_account.name if negative_account else ""
+
+            category = categories_by_id.get(transaction.category_id) if transaction.category_id else None
+
+            details.append(
+                TransactionDetail(
+                    transaction=transaction,
+                    description=entry.description,
+                    occurred_on=entry.occurred_on,
+                    amount=amount,
+                    currency=currency,
+                    category_name=category.name if category else None,
+                    account_label=account_label,
+                )
+            )
+        return details
+
+    async def reconcile(self, user_id: uuid.UUID, transaction_id: uuid.UUID) -> Transaction:
+        transaction = await self._transactions.get_by_id(transaction_id)
+        if transaction is None:
+            raise NotFoundError("Transação não encontrada.")
+        if transaction.user_id != user_id:
+            raise ForbiddenError("Transação não pertence ao usuário.")
+        transaction.is_reconciled = True
+        await self._db.flush()
+        return transaction
+
+    async def unreconcile(self, user_id: uuid.UUID, transaction_id: uuid.UUID) -> Transaction:
+        """A19: única forma de voltar a editar/excluir uma transação
+        conciliada — ver update_transaction/delete_transaction. Separado de
+        `reconcile` de propósito: desfazer a conciliação é uma ação
+        explícita que o usuário precisa escolher conscientemente, não um
+        efeito colateral automático de editar."""
+        transaction = await self._transactions.get_by_id(transaction_id)
+        if transaction is None:
+            raise NotFoundError("Transação não encontrada.")
+        if transaction.user_id != user_id:
+            raise ForbiddenError("Transação não pertence ao usuário.")
+        transaction.is_reconciled = False
+        await self._db.flush()
+        return transaction
+
+    async def update_transaction(
+        self,
+        user_id: uuid.UUID,
+        transaction_id: uuid.UUID,
+        description: str | None = None,
+        occurred_on: date | None = None,
+        amount: Decimal | None = None,
+        category_id: uuid.UUID | None = None,
+        update_category: bool = False,
+    ) -> Transaction:
+        """Corrige dados de uma transação já lançada (ex.: erro de digitação).
+        Preserva o balanceamento do lançamento: como toda transação criada por
+        este serviço tem exatamente duas linhas (uma positiva, uma negativa),
+        alterar o valor só precisa reaplicar o módulo com o sinal já existente
+        em cada linha — as contas envolvidas não mudam."""
+        transaction = await self._transactions.get_by_id(transaction_id)
+        if transaction is None:
+            raise NotFoundError("Transação não encontrada.")
+        if transaction.user_id != user_id:
+            raise ForbiddenError("Transação não pertence ao usuário.")
+        # A19: editar uma transação CONCILIADA (já conferida contra o
+        # extrato do banco) sem avisar é o próprio bug — o valor/data
+        # mudam, mas a tela continua afirmando que bate com o extrato.
+        # Exige desfazer a conciliação primeiro (ver unreconcile), uma
+        # ação explícita, antes de aceitar qualquer edição.
+        if transaction.is_reconciled:
+            raise ValidationAppError(
+                "Esta transação está conciliada. Desfaça a conciliação antes de editá-la."
+            )
+
+        entry = await self._ledger.get_entry(user_id, transaction.journal_entry_id)
+
+        if description is not None:
+            entry.description = description
+        if occurred_on is not None:
+            entry.occurred_on = occurred_on
+        if amount is not None:
+            if amount <= 0:
+                raise ValidationAppError("O valor deve ser maior que zero.")
+            for line in entry.lines:
+                line.amount = amount if line.amount > 0 else -amount
+        if update_category:
+            if category_id is not None:
+                await self._get_owned_category(user_id, category_id)
+            transaction.category_id = category_id
+
+        await self._db.flush()
+        return transaction
+
+    async def delete_transaction(self, user_id: uuid.UUID, transaction_id: uuid.UUID) -> None:
+        transaction = await self._transactions.get_by_id(transaction_id)
+        if transaction is None:
+            raise NotFoundError("Transação não encontrada.")
+        if transaction.user_id != user_id:
+            raise ForbiddenError("Transação não pertence ao usuário.")
+        # A19: mesmo raciocínio de update_transaction — excluir sem avisar
+        # uma transação já conferida contra o extrato é a própria falha.
+        if transaction.is_reconciled:
+            raise ValidationAppError(
+                "Esta transação está conciliada. Desfaça a conciliação antes de excluí-la."
+            )
+
+        entry = await self._ledger.get_entry(user_id, transaction.journal_entry_id)
+        # A19: um lançamento já ESTORNADO não pode ser apagado — o estorno
+        # continua apontando para ele via `reverses_entry_id` (sem cascade
+        # nessa FK, ver JournalEntry), e apagar o original quebraria essa
+        # referência com um erro de banco cru em vez de uma mensagem clara.
+        if await self._ledger.has_been_reversed(transaction.journal_entry_id):
+            raise ValidationAppError(
+                "Esta transação já foi estornada e não pode mais ser excluída."
+            )
+        # A FK de transactions.journal_entry_id -> journal_entries.id não tem
+        # cascade; a transação precisa ser apagada antes do lançamento.
+        await self._transactions.delete(transaction)
+        await self._db.flush()
+        await self._ledger.delete_entry(entry)
+
+    async def recategorize(self, user_id: uuid.UUID, transaction_id: uuid.UUID, category_id: uuid.UUID) -> Transaction:
+        transaction = await self._transactions.get_by_id(transaction_id)
+        if transaction is None:
+            raise NotFoundError("Transação não encontrada.")
+        if transaction.user_id != user_id:
+            raise ForbiddenError("Transação não pertence ao usuário.")
+        await self._get_owned_category(user_id, category_id)
+        transaction.category_id = category_id
+        await self._db.flush()
+        return transaction
+
+    async def get_category(self, user_id: uuid.UUID, category_id: uuid.UUID) -> Category:
+        return await self._get_owned_category(user_id, category_id)
+
+    async def monthly_amount(
+        self,
+        user_id: uuid.UUID,
+        kind: TransactionKind,
+        start: date,
+        end: date,
+        category_id: uuid.UUID | None = None,
+    ) -> Decimal:
+        if category_id is not None:
+            # Filtro por categoria: hoje só transações lançadas manualmente
+            # (record_expense/income/transfer) têm categoria — compras de
+            # cartão e obrigações ainda não aceitam categoria na criação, por
+            # isso o total "por categoria" continua partindo da tabela
+            # `transactions`. Limitação conhecida: gasto de cartão não entra
+            # no acompanhamento de orçamento por categoria ainda.
+            return await self._transactions.sum_amount(user_id, kind, start, end, category_id)
+
+        # Sem filtro de categoria: soma direto do razão, não da tabela
+        # `transactions` — inclui compras de cartão, obrigações e juros de
+        # dívida, que postam `JournalLine` mas nunca criam uma `Transaction`
+        # (ver JournalRepository.sum_signed_amount_by_account_type). Sem
+        # isto, "despesas do mês" no painel, o alerta de fechamento de mês, a
+        # previsão e a avaliação de acurácia ficavam subestimados ou
+        # zerados sempre que o gasto real viesse do cartão ou de uma
+        # obrigação, não de um lançamento manual.
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
+        return await self._ledger.sum_income_or_expense(user_id, side_type, start, end)

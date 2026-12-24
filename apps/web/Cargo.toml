@@ -1,0 +1,11 @@
+[package]
+name = "web"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+dioxus = { version = "=0.7.10", features = ["web"] }
+app-ui = { path = "../../packages/app-ui" }
+
+[features]
+default = []
