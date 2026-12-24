@@ -71,6 +71,15 @@ class PlanningService:
         await self._db.flush()
         return budget
 
+    async def delete_budget(self, user_id: uuid.UUID, budget_id: uuid.UUID) -> None:
+        budget = await self._budgets.get_by_id(budget_id)
+        if budget is None:
+            raise NotFoundError("Orçamento não encontrado.")
+        if budget.user_id != user_id:
+            raise ForbiddenError("Orçamento não pertence ao usuário.")
+        await self._budgets.delete(budget)
+        await self._db.flush()
+
     async def get_month_summary(self, user_id: uuid.UUID, month: date) -> MonthSummary:
         month_start = first_day_of_month(month)
         month_end = next_month(month_start)
@@ -126,6 +135,36 @@ class PlanningService:
             raise NotFoundError("Meta não encontrada.")
         if goal.user_id != user_id:
             raise ForbiddenError("Meta não pertence ao usuário.")
+        return goal
+
+    async def delete_goal(self, user_id: uuid.UUID, goal_id: uuid.UUID) -> None:
+        goal = await self.get_goal(user_id, goal_id)
+        await self._contributions.delete_for_goal(goal.id)
+        # Sem relação ORM entre Goal e GoalContribution (só a FK crua), o
+        # SQLAlchemy não sabe que os aportes precisam sumir ANTES da meta —
+        # sem este flush em separado, as duas exclusões podem ser
+        # despachadas na ordem errada e violar a FK.
+        await self._db.flush()
+        await self._goals.delete(goal)
+        await self._db.flush()
+
+    async def undo_last_contribution(self, user_id: uuid.UUID, goal_id: uuid.UUID) -> Goal:
+        """U14: "aporte desfeito" — remove o aporte mais recente e devolve
+        o valor para `current_amount`. Trava a meta (mesmo padrão de
+        `add_contribution`) para uma corrida com um aporte novo não deixar
+        `current_amount` inconsistente com a soma real dos aportes que
+        sobraram."""
+        goal = await self._goals.get_by_id_for_update(goal_id)
+        if goal is None:
+            raise NotFoundError("Meta não encontrada.")
+        if goal.user_id != user_id:
+            raise ForbiddenError("Meta não pertence ao usuário.")
+        latest = await self._contributions.get_latest_for_goal(goal_id)
+        if latest is None:
+            raise ValidationAppError("Esta meta não tem nenhum aporte para desfazer.")
+        await self._contributions.delete(latest)
+        goal.current_amount -= latest.amount
+        await self._db.flush()
         return goal
 
     async def add_contribution(

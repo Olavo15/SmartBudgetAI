@@ -73,6 +73,17 @@ async def set_budget(
     return _summary_response(summary)
 
 
+@router.delete("/budgets/{budget_id}", status_code=204)
+async def delete_budget(
+    budget_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: PlanningService = Depends(get_planning_service),
+) -> None:
+    await service.delete_budget(current_user.id, budget_id)
+    await db.commit()
+
+
 @router.get("/summary", response_model=MonthSummaryResponse)
 async def get_summary(
     month: date,
@@ -102,6 +113,31 @@ async def create_goal(
     goal = await service.create_goal(current_user.id, payload.name, payload.target_amount, payload.target_date)
     await db.commit()
     return _goal_response(GoalProgress(goal=goal, projected_completion=None))
+
+
+@router.delete("/goals/{goal_id}", status_code=204)
+async def delete_goal(
+    goal_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: PlanningService = Depends(get_planning_service),
+) -> None:
+    await service.delete_goal(current_user.id, goal_id)
+    await db.commit()
+
+
+@router.delete("/goals/{goal_id}/contributions/latest", response_model=GoalResponse)
+async def undo_last_contribution(
+    goal_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: PlanningService = Depends(get_planning_service),
+) -> GoalResponse:
+    goal = await service.undo_last_contribution(current_user.id, goal_id)
+    progress = await service.list_goals(current_user.id, date.today())
+    updated = next((p for p in progress if p.goal.id == goal.id), GoalProgress(goal=goal, projected_completion=None))
+    await db.commit()
+    return _goal_response(updated)
 
 
 @router.post("/goals/{goal_id}/contributions", response_model=GoalResponse, status_code=201)

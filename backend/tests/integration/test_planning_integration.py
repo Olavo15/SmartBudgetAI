@@ -102,3 +102,59 @@ async def test_add_contribution_rejects_non_positive_amount(db_session: AsyncSes
 
     with pytest.raises(ValidationAppError):
         await planning.add_contribution(user.id, goal.id, Decimal("0.00"), date(2026, 11, 1))
+
+
+@pytest.mark.asyncio
+async def test_delete_budget_removes_it_from_summary(db_session: AsyncSession):
+    """U14: não havia como excluir um orçamento de categoria já definido,
+    só sobrescrever o valor."""
+    user, wallet, expense_account, category, transactions = await _setup(db_session, "plan-g@example.com")
+    planning = PlanningService(db_session)
+    month = date(2026, 11, 1)
+    budget = await planning.set_budget(user.id, category.id, month, Decimal("300.00"))
+
+    await planning.delete_budget(user.id, budget.id)
+
+    summary = await planning.get_month_summary(user.id, month)
+    assert summary.categories == []
+
+
+@pytest.mark.asyncio
+async def test_delete_goal_removes_it_and_its_contributions(db_session: AsyncSession):
+    """U14: excluir uma meta com aportes já lançados não podia quebrar com
+    um erro de integridade cru (a FK de goal_contributions não tem
+    ON DELETE CASCADE)."""
+    identity = IdentityService(db_session)
+    user = await identity.register("plan-h@example.com", "s3nha-forte", "Teste")
+    planning = PlanningService(db_session)
+    goal = await planning.create_goal(user.id, "Viagem", Decimal("5000.00"))
+    await planning.add_contribution(user.id, goal.id, Decimal("1000.00"), date(2026, 11, 1))
+
+    await planning.delete_goal(user.id, goal.id)
+
+    assert await planning.list_goals(user.id, date(2026, 11, 29)) == []
+
+
+@pytest.mark.asyncio
+async def test_undo_last_contribution_reverts_current_amount(db_session: AsyncSession):
+    identity = IdentityService(db_session)
+    user = await identity.register("plan-i@example.com", "s3nha-forte", "Teste")
+    planning = PlanningService(db_session)
+    goal = await planning.create_goal(user.id, "Viagem", Decimal("5000.00"))
+    await planning.add_contribution(user.id, goal.id, Decimal("1000.00"), date(2026, 11, 1))
+    await planning.add_contribution(user.id, goal.id, Decimal("500.00"), date(2026, 11, 15))
+
+    updated = await planning.undo_last_contribution(user.id, goal.id)
+
+    assert updated.current_amount == Decimal("1000.00")
+
+
+@pytest.mark.asyncio
+async def test_undo_last_contribution_without_any_contribution_fails(db_session: AsyncSession):
+    identity = IdentityService(db_session)
+    user = await identity.register("plan-j@example.com", "s3nha-forte", "Teste")
+    planning = PlanningService(db_session)
+    goal = await planning.create_goal(user.id, "Viagem", Decimal("5000.00"))
+
+    with pytest.raises(ValidationAppError):
+        await planning.undo_last_contribution(user.id, goal.id)

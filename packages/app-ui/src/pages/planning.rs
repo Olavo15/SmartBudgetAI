@@ -52,7 +52,9 @@ pub fn PlanningPage() -> Element {
             {match &*summary.read() {
                 None => rsx! { p { "Carregando orçamento..." } },
                 Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
-                Some(Ok(data)) => rsx! { BudgetSummary { summary: data.clone() } },
+                Some(Ok(data)) => rsx! {
+                    BudgetSummary { summary: data.clone(), on_changed: move |_| refresh.set(refresh() + 1) }
+                },
             }}
 
             h3 { "Metas" }
@@ -143,7 +145,10 @@ fn BudgetForm(categories: Vec<CategoryResponse>, month: chrono::NaiveDate, on_sa
 }
 
 #[component]
-fn BudgetSummary(summary: MonthSummaryResponse) -> Element {
+fn BudgetSummary(summary: MonthSummaryResponse, on_changed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let mut error = use_signal(|| None::<String>);
+
     if summary.categories.is_empty() {
         return rsx! { p { "Nenhum orçamento definido para este mês." } };
     }
@@ -187,8 +192,32 @@ fn BudgetSummary(summary: MonthSummaryResponse) -> Element {
                             "Perto do limite: faltam R$ {format_brl(category.budgeted_amount - category.spent)}"
                         }
                     }
+                    // U14: antes não havia jeito de excluir um orçamento de
+                    // categoria já definido, só de sobrescrever o valor.
+                    button {
+                        r#type: "button",
+                        class: "link error",
+                        onclick: {
+                            let api = api.clone();
+                            let budget_id = category.budget_id;
+                            move |_| {
+                                let api = api.clone();
+                                spawn(async move {
+                                    error.set(None);
+                                    match api.client().delete_budget(budget_id).await {
+                                        Ok(()) => on_changed.call(()),
+                                        Err(err) => error.set(Some(err.to_string())),
+                                    }
+                                });
+                            }
+                        },
+                        "Excluir orçamento",
+                    }
                 }
             }
+        }
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -210,31 +239,53 @@ fn GoalForm(on_created: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
     let mut name = use_signal(String::new);
     let mut target_amount = use_signal(String::new);
+    let mut target_date = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
         let api = api.clone();
         let name_value = name();
         let target_value = target_amount();
+        let target_date_value = target_date();
         spawn(async move {
             error.set(None);
             let Some(target_decimal) = parse_brl(&target_value) else {
                 error.set(Some("Valor inválido.".to_string()));
                 return;
             };
+            // U14: antes a meta era sempre criada sem prazo (`target_date:
+            // None` fixo) — sem prazo, o alerta de "meta fora do previsto"
+            // nunca tinha o que comparar e nunca disparava.
+            let target_date_parsed = if target_date_value.trim().is_empty() {
+                None
+            } else {
+                match chrono::NaiveDate::parse_from_str(&target_date_value, "%Y-%m-%d") {
+                    Ok(parsed) => Some(parsed),
+                    Err(_) => {
+                        error.set(Some("Prazo inválido.".to_string()));
+                        return;
+                    }
+                }
+            };
             is_loading.set(true);
             let result = api
                 .client()
-                .create_goal(&GoalCreateRequest { name: name_value, target_amount: target_decimal, target_date: None })
+                .create_goal(&GoalCreateRequest {
+                    name: name_value,
+                    target_amount: target_decimal,
+                    target_date: target_date_parsed,
+                })
                 .await;
             match result {
                 Ok(_) => {
                     name.set(String::new());
                     target_amount.set(String::new());
+                    target_date.set(String::new());
                     on_created.call(());
                 }
                 Err(err) => error.set(Some(err.to_string())),
@@ -244,7 +295,7 @@ fn GoalForm(on_created: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
             label { class: "visually-hidden", r#for: "planning-goal-name", "Nome da meta" }
             input {
                 id: "planning-goal-name",
@@ -263,14 +314,22 @@ fn GoalForm(on_created: EventHandler<()>) -> Element {
             if let Some(parsed) = parse_brl(&target_amount()) {
                 span { class: "field-hint", "= R$ {format_brl(parsed)}" }
             }
+            label { class: "visually-hidden", r#for: "planning-goal-target-date", "Prazo (opcional)" }
+            input {
+                id: "planning-goal-target-date",
+                r#type: "date",
+                title: "Prazo (opcional)",
+                value: "{target_date}",
+                oninput: move |event| target_date.set(event.value()),
+            }
             button {
+                r#type: "submit",
                 disabled: is_loading(),
-                onclick: submit,
                 if is_loading() { "Criando..." } else { "+ Nova meta" },
             }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -298,7 +357,10 @@ fn GoalCard(goal: GoalResponse, on_contributed: EventHandler<()>) -> Element {
     let mut is_loading = use_signal(|| false);
 
     let goal_id = goal.id;
-    let add_contribution = move |_| {
+    let mut confirming_delete = use_signal(|| false);
+
+    let add_contribution = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
@@ -332,6 +394,43 @@ fn GoalCard(goal: GoalResponse, on_contributed: EventHandler<()>) -> Element {
         });
     };
 
+    // U14: "aporte desfeito" — remove o aporte mais recente e devolve o
+    // valor a `current_amount` (ver PlanningService.undo_last_contribution).
+    let undo_contribution = move |_| {
+        if is_loading() {
+            return;
+        }
+        let api = api.clone();
+        spawn(async move {
+            is_loading.set(true);
+            error.set(None);
+            match api.client().undo_last_contribution(goal_id).await {
+                Ok(_) => on_contributed.call(()),
+                Err(err) => error.set(Some(err.to_string())),
+            }
+            is_loading.set(false);
+        });
+    };
+
+    let delete_goal = move |_| {
+        if is_loading() {
+            return;
+        }
+        let api = api.clone();
+        spawn(async move {
+            is_loading.set(true);
+            error.set(None);
+            match api.client().delete_goal(goal_id).await {
+                Ok(()) => on_contributed.call(()),
+                Err(err) => {
+                    confirming_delete.set(false);
+                    error.set(Some(err.to_string()));
+                }
+            }
+            is_loading.set(false);
+        });
+    };
+
     rsx! {
         div { class: "card goal-card",
             div { class: "budget-category-label",
@@ -341,10 +440,13 @@ fn GoalCard(goal: GoalResponse, on_contributed: EventHandler<()>) -> Element {
             div { class: "progress-track",
                 div { class: "progress-fill ok", style: "width: {progress_width(goal.current_amount, goal.target_amount)}%" }
             }
+            if let Some(target_date) = goal.target_date {
+                p { class: "hint", "Prazo: {target_date.format(\"%d/%m/%Y\")}" }
+            }
             if let Some(projected) = goal.projected_completion {
                 p { class: "hint", "Previsão: {projected.format(\"%m/%Y\")}" }
             }
-            div { class: "form-row",
+            form { onsubmit: add_contribution, class: "form-row",
                 label { class: "visually-hidden", r#for: "planning-contribution-{goal_id}", "Valor do aporte" }
                 input {
                     id: "planning-contribution-{goal_id}",
@@ -357,13 +459,41 @@ fn GoalCard(goal: GoalResponse, on_contributed: EventHandler<()>) -> Element {
                     span { class: "field-hint", "= R$ {format_brl(parsed)}" }
                 }
                 button {
+                    r#type: "submit",
                     disabled: is_loading(),
-                    onclick: add_contribution,
                     if is_loading() { "Aportando..." } else { "+ Aportar" },
                 }
             }
+            div { class: "form-row",
+                button {
+                    r#type: "button",
+                    class: "link",
+                    disabled: is_loading() || goal.current_amount <= Decimal::ZERO,
+                    onclick: undo_contribution,
+                    "Desfazer último aporte",
+                }
+                if confirming_delete() {
+                    span { class: "hint", "Excluir esta meta? " }
+                    button { r#type: "button", class: "link error", disabled: is_loading(), onclick: delete_goal, "Confirmar" }
+                    button {
+                        r#type: "button",
+                        class: "link",
+                        disabled: is_loading(),
+                        onclick: move |_| confirming_delete.set(false),
+                        "Voltar",
+                    }
+                } else {
+                    button {
+                        r#type: "button",
+                        class: "link error",
+                        disabled: is_loading(),
+                        onclick: move |_| confirming_delete.set(true),
+                        "Excluir meta",
+                    }
+                }
+            }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }

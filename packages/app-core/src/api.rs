@@ -417,12 +417,20 @@ impl ApiClient {
         self.send(self.http.post(self.url("/planning/budgets")).json(payload)).await
     }
 
+    pub async fn delete_budget(&self, budget_id: Uuid) -> Result<(), ApiError> {
+        self.send_no_content(self.http.delete(self.url(&format!("/planning/budgets/{budget_id}")))).await
+    }
+
     pub async fn list_goals(&self) -> Result<Vec<GoalResponse>, ApiError> {
         self.send(self.http.get(self.url("/planning/goals"))).await
     }
 
     pub async fn create_goal(&self, payload: &GoalCreateRequest) -> Result<GoalResponse, ApiError> {
         self.send(self.http.post(self.url("/planning/goals")).json(payload)).await
+    }
+
+    pub async fn delete_goal(&self, goal_id: Uuid) -> Result<(), ApiError> {
+        self.send_no_content(self.http.delete(self.url(&format!("/planning/goals/{goal_id}")))).await
     }
 
     pub async fn add_contribution(
@@ -436,6 +444,10 @@ impl ApiClient {
                 .json(payload),
         )
         .await
+    }
+
+    pub async fn undo_last_contribution(&self, goal_id: Uuid) -> Result<GoalResponse, ApiError> {
+        self.send(self.http.delete(self.url(&format!("/planning/goals/{goal_id}/contributions/latest")))).await
     }
 
     // --- SmartAI ---
