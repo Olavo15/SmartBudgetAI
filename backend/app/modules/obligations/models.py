@@ -44,4 +44,6 @@ class Obligation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     expense_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
     liability_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
-    journal_entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("journal_entries.id"), nullable=False, index=True
+    )

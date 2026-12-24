@@ -13,7 +13,9 @@ class CreditCard(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "credit_cards"
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    liability_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    liability_account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("accounts.id"), nullable=False, index=True
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     credit_limit: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     closing_day: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -41,7 +43,9 @@ class CardPurchase(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("credit_cards.id"), nullable=False, index=True)
     expense_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
-    journal_entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("journal_entries.id"), nullable=False, index=True
+    )
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     purchase_date: Mapped[date_] = mapped_column(Date, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)

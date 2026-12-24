@@ -22,7 +22,9 @@ class Transaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     journal_entry_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("journal_entries.id"), unique=True, nullable=False
     )
-    category_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id"), nullable=True, index=True
+    )
     kind: Mapped[TransactionKind] = mapped_column(
         SAEnum(TransactionKind, name="transaction_kind"), nullable=False
     )

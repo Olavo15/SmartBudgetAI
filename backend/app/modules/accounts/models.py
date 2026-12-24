@@ -37,6 +37,11 @@ class JournalEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             unique=True,
             postgresql_where=text("reverses_entry_id IS NOT NULL"),
         ),
+        # D2: toda consulta de relatório/previsão filtra por usuário E por
+        # período (`occurred_on`) nesta tabela — a maior do sistema. Só o
+        # índice de `user_id` sozinho (abaixo) não ajuda o filtro de data a
+        # não varrer todas as linhas do usuário a cada consulta.
+        Index("ix_journal_entries_user_id_occurred_on", "user_id", "occurred_on"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
