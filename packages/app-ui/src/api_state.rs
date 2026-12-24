@@ -13,6 +13,18 @@ pub enum LoginOutcome {
     MfaRequired { challenge_token: String },
 }
 
+/// U15: distingue "sem sessão salva" (mostra login, normal) de "a API não
+/// respondeu" (mostra aviso de conexão, não o login) — as duas antes
+/// resultavam no mesmo `false` de `restore_session`, e a tela de login sem
+/// nenhum aviso parecia um logout silencioso para quem tinha uma sessão de
+/// 30 dias ainda válida, só por causa de uma queda de rede passageira.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionRestoreOutcome {
+    Restored,
+    NoSavedSession,
+    NetworkError,
+}
+
 #[derive(Clone, Copy)]
 pub struct ApiState {
     client: Signal<ApiClient>,
@@ -54,15 +66,15 @@ impl ApiState {
     /// para um F5 (web) ou reinício do processo (desktop/mobile) não
     /// derrubar silenciosamente uma sessão que o servidor ainda considera
     /// válida. Se o token persistido não for mais válido, ele é descartado.
-    pub async fn restore_session(mut self) -> bool {
+    pub async fn restore_session(mut self) -> SessionRestoreOutcome {
         let Some(token) = token_store::load_token() else {
-            return false;
+            return SessionRestoreOutcome::NoSavedSession;
         };
         self.client().set_token(Some(token));
         match self.client().me().await {
             Ok(user) => {
                 self.current_user.set(Some(user));
-                true
+                SessionRestoreOutcome::Restored
             }
             // Só descarta o token persistido quando o backend disse
             // explicitamente que a sessão é inválida (401). Falha de
@@ -74,9 +86,10 @@ impl ApiState {
             Err(ApiError::Api { ref code, .. }) if code == "unauthorized" => {
                 self.client().set_token(None);
                 token_store::clear_token();
-                false
+                SessionRestoreOutcome::NoSavedSession
             }
-            Err(_) => false,
+            Err(ApiError::Network(_)) => SessionRestoreOutcome::NetworkError,
+            Err(_) => SessionRestoreOutcome::NoSavedSession,
         }
     }
 

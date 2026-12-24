@@ -7,7 +7,7 @@ pub mod money;
 pub mod pages;
 pub mod view;
 
-use api_state::ApiState;
+use api_state::{ApiState, SessionRestoreOutcome};
 use components::{AppShell, TutorialOverlay};
 use pages::{
     AccountsPage, CardsPage, ChatPage, DashboardPage, LoginPage, NotificationsPage,
@@ -74,18 +74,47 @@ pub fn App(
     });
     let mut view = use_signal(|| View::Login);
     let mut show_tutorial = use_signal(|| false);
+    let mut retry_restore = use_signal(|| 0u32);
 
     // Tenta restaurar a sessão a partir do token persistido (ver
     // app_core::token_store) antes de decidir entre login e dashboard — sem
     // isso, um F5 (web) ou reinício do app (desktop/mobile) sempre caía na
     // tela de login mesmo com uma sessão de 30 dias ainda válida no servidor.
-    let session_restore = use_resource(move || async move { api.restore_session().await });
+    let session_restore = use_resource(move || {
+        let _ = retry_restore();
+        async move { api.restore_session().await }
+    });
 
-    if session_restore.read().is_none() {
-        return rsx! {
-            style { {MAIN_CSS} }
-            div { class: "page", p { "Carregando..." } }
-        };
+    match &*session_restore.read() {
+        None => {
+            return rsx! {
+                style { {MAIN_CSS} }
+                div { class: "page", p { "Carregando..." } }
+            };
+        }
+        // U15: antes, qualquer falha ao restaurar a sessão (inclusive a API
+        // estar fora do ar) caía direto na tela de login — indistinguível
+        // de um logout de verdade, mesmo com o token de 30 dias intacto
+        // (ver ApiState::restore_session). Mostra um aviso de conexão
+        // específico, com um jeito de tentar de novo sem precisar recarregar
+        // a página inteira.
+        Some(SessionRestoreOutcome::NetworkError) => {
+            return rsx! {
+                style { {MAIN_CSS} }
+                div { class: "page auth-shell",
+                    div { class: "card",
+                        h2 { "Sem conexão" }
+                        p { "Não foi possível falar com o servidor do SmartBudget AI. Verifique sua internet e tente de novo." }
+                        button {
+                            class: "btn-primary",
+                            onclick: move |_| retry_restore.set(retry_restore() + 1),
+                            "Tentar de novo",
+                        }
+                    }
+                }
+            };
+        }
+        Some(SessionRestoreOutcome::Restored | SessionRestoreOutcome::NoSavedSession) => {}
     }
 
     rsx! {
