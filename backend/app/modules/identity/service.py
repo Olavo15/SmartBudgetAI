@@ -31,12 +31,13 @@ from app.modules.identity.repository import (
     UserRepository,
 )
 from app.modules.identity.security import (
+    _DUMMY_PASSWORD_HASH,
     generate_challenge_token,
     generate_recovery_codes,
     generate_session_token,
-    hash_password,
+    hash_password_async,
     hash_token,
-    verify_password,
+    verify_password_async,
 )
 from app.modules.identity.totp import (
     build_provisioning_uri,
@@ -210,7 +211,7 @@ class IdentityService:
         user = User(
             email=email,
             name=name,
-            password_hash=hash_password(password),
+            password_hash=await hash_password_async(password),
             terms_version=terms_version,
             terms_accepted_at=utcnow() if terms_version else None,
         )
@@ -250,7 +251,12 @@ class IdentityService:
 
     async def authenticate(self, email: str, password: str) -> User:
         user = await self._users.get_by_email(email)
-        if user is None or not user.is_active or not verify_password(password, user.password_hash):
+        # D7: verifica SEMPRE, mesmo quando o usuário não existe — contra
+        # um hash fictício nesse caso (ver _DUMMY_PASSWORD_HASH), para o
+        # tempo de resposta não denunciar se o e-mail está cadastrado.
+        password_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
+        password_valid = await verify_password_async(password, password_hash)
+        if user is None or not user.is_active or not password_valid:
             raise UnauthorizedError("Credenciais inválidas.")
         return user
 
@@ -331,7 +337,7 @@ class IdentityService:
         autenticador da vítima) podia calcular um código a partir do secret
         novo e usá-lo em `disable_mfa` para desativar a proteção da conta.
         `mfa_enabled` só vira True em `confirm_mfa_enrollment`."""
-        if not verify_password(password, user.password_hash):
+        if not await verify_password_async(password, user.password_hash):
             raise InvalidCredentialError("Senha atual incorreta.")
         if user.mfa_enabled:
             raise ConflictError("MFA já está ativo. Desative antes de cadastrar outro dispositivo.")
@@ -401,7 +407,7 @@ class IdentityService:
         # sem o autenticador original) que conseguisse calcular um código a
         # partir de um secret recém-plantado (ver start_mfa_enrollment)
         # podia desativar a proteção da conta.
-        if not verify_password(password, user.password_hash):
+        if not await verify_password_async(password, user.password_hash):
             raise InvalidCredentialError("Senha atual incorreta.")
         if not user.mfa_enabled or user.mfa_secret_encrypted is None:
             raise ValidationAppError("MFA não está ativado para este usuário.")
@@ -429,7 +435,7 @@ class IdentityService:
         Cada tabela é limpa pela MESMA condição de posse usada em
         `_INDIRECT_TABLE_OWNERSHIP`/`app.core.rls.INDIRECT_POLICIES`, para
         nunca divergir do que a RLS já define como "dado deste usuário"."""
-        if not verify_password(password, user.password_hash):
+        if not await verify_password_async(password, user.password_hash):
             raise InvalidCredentialError("Senha atual incorreta.")
         if user.mfa_enabled:
             if (
@@ -500,9 +506,9 @@ class IdentityService:
         minha senha"). Exige a senha atual pelo mesmo motivo de disable_mfa/
         delete_account: uma sessão roubada sozinha não pode trocar a senha
         e travar o dono para fora."""
-        if not verify_password(current_password, user.password_hash):
+        if not await verify_password_async(current_password, user.password_hash):
             raise InvalidCredentialError("Senha atual incorreta.")
-        user.password_hash = hash_password(new_password)
+        user.password_hash = await hash_password_async(new_password)
         if not user.mfa_enabled:
             self._clear_pending_mfa_secret(user)
         # Mesmo raciocínio de confirm_password_reset: trocar a senha
@@ -593,7 +599,7 @@ class IdentityService:
         if user is None or not user.is_active:
             raise UnauthorizedError("Link de redefinição inválido ou expirado.")
 
-        user.password_hash = hash_password(new_password)
+        user.password_hash = await hash_password_async(new_password)
         if not user.mfa_enabled:
             # Limpa qualquer secret de MFA PENDENTE (ainda não confirmado):
             # se o motivo do reset foi suspeita de sessão comprometida, um
