@@ -156,20 +156,31 @@ class DashboardService:
         return OpenInvoicesSummary(total=total, card_count=card_count, next_due_date=next_due)
 
     def _bucket_by_week(self, items: list[UpcomingItem], today: date) -> list[CashflowWeek]:
+        # U9: itens com vencimento no passado (`week_index` negativo) eram
+        # descartados da série semanal — a dívida existia (o alerta de
+        # atraso aparecia em "Próximos vencimentos"), mas o valor sumia do
+        # gráfico de saídas previstas, como se já tivesse sido paga ou nunca
+        # existido. Agora entram numa coluna própria "Atrasado", na frente
+        # das semanas futuras.
+        overdue_total = Decimal("0")
         buckets = [Decimal("0") for _ in range(CASHFLOW_WEEKS)]
         for item in items:
             week_index = (item.due_date - today).days // 7
-            if 0 <= week_index < CASHFLOW_WEEKS:
+            if week_index < 0:
+                overdue_total += item.amount
+            elif week_index < CASHFLOW_WEEKS:
                 buckets[week_index] += item.amount
 
-        return [
+        weeks = [CashflowWeek(week_label="Atrasado", start_date=today, amount=overdue_total)]
+        weeks.extend(
             CashflowWeek(
                 week_label=f"S{i + 1}",
                 start_date=today + timedelta(days=i * 7),
                 amount=buckets[i],
             )
             for i in range(CASHFLOW_WEEKS)
-        ]
+        )
+        return weeks
 
     async def build_dashboard(self, user_id: uuid.UUID, horizon_days: int = 30) -> DashboardResponse:
         today = date.today()

@@ -36,6 +36,23 @@ pub fn UpcomingPage() -> Element {
         let _ = refresh();
         async move { api.client().list_debts().await }
     });
+    // U9: "R$ X a pagar nos próximos 15 dias" precisa somar TUDO que vence
+    // (obrigações, parcelas de dívida e faturas de cartão), não só
+    // obrigações — reaproveita a mesma lista unificada do painel
+    // (`DashboardResponse.upcoming`) em vez de recalcular um total parcial
+    // aqui.
+    let dashboard = use_resource(move || {
+        let api = api.clone();
+        let _ = refresh();
+        async move { api.client().dashboard().await }
+    });
+    let total_due_15_days = match &*dashboard.read() {
+        Some(Ok(data)) => {
+            let horizon = Local::now().date_naive() + chrono::Duration::days(15);
+            data.upcoming.iter().filter(|item| item.due_date <= horizon).map(|item| item.amount).sum()
+        }
+        _ => Decimal::ZERO,
+    };
 
     rsx! {
         div { class: "page",
@@ -57,6 +74,7 @@ pub fn UpcomingPage() -> Element {
                                 ObligationsSection {
                                     obligations: list.clone(),
                                     accounts: account_list.clone(),
+                                    total_due_15_days,
                                     on_changed: move |_| refresh.set(refresh() + 1),
                                 }
                             },
@@ -271,6 +289,7 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
 fn ObligationsSection(
     obligations: Vec<ObligationResponse>,
     accounts: Vec<AccountResponse>,
+    total_due_15_days: Decimal,
     on_changed: EventHandler<()>,
 ) -> Element {
     let today = Local::now().date_naive();
@@ -282,8 +301,6 @@ fn ObligationsSection(
         .filter(|o| o.due_date <= horizon)
         .collect();
 
-    let total: Decimal = pending.iter().map(|o| o.amount).sum();
-
     let mut days = Vec::with_capacity(6);
     let mut cursor = today;
     for _ in 0..6 {
@@ -292,7 +309,7 @@ fn ObligationsSection(
     }
 
     rsx! {
-        p { class: "hint", "R$ {format_brl(total)} a pagar nos próximos 15 dias" }
+        p { class: "hint", "R$ {format_brl(total_due_15_days)} a pagar nos próximos 15 dias (obrigações, parcelas e faturas)" }
         div { class: "date-strip",
             for day in days.iter() {
                 DateChip { day: *day, is_today: *day == today, has_due: pending.iter().any(|o| o.due_date == *day) }

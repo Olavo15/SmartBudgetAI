@@ -31,6 +31,13 @@ pub fn DashboardPage(on_navigate: EventHandler<View>) -> Element {
         let api = api.clone();
         async move { api.client().planning_summary(Local::now().date_naive().with_day(1).unwrap()).await }
     });
+    // U10: "Ainda não há contas..." só devia aparecer quando é verdade — antes
+    // dependia só de `data.upcoming` estar vazio, que também acontece com
+    // contas/cartões já cadastrados, só sem nada vencendo nos próximos 30 dias.
+    let accounts = use_resource(move || {
+        let api = api.clone();
+        async move { api.client().list_accounts().await }
+    });
 
     let now = Local::now();
     let today_label = format!(
@@ -56,6 +63,7 @@ pub fn DashboardPage(on_navigate: EventHandler<View>) -> Element {
                 DashboardContent {
                     data: data.clone(),
                     budget: budget.read().clone(),
+                    has_accounts: matches!(&*accounts.read(), Some(Ok(list)) if !list.is_empty()),
                     on_navigate,
                 }
             },
@@ -67,6 +75,7 @@ pub fn DashboardPage(on_navigate: EventHandler<View>) -> Element {
 fn DashboardContent(
     data: DashboardResponse,
     budget: Option<Result<MonthSummaryResponse, app_core::ApiError>>,
+    has_accounts: bool,
     on_navigate: EventHandler<View>,
 ) -> Element {
     let next_invoice_due = data
@@ -123,11 +132,15 @@ fn DashboardContent(
             h3 { "Próximos vencimentos" }
             if data.upcoming.is_empty() {
                 p { "Nada por aqui." }
-                p { class: "hint", "Ainda não há contas, cartões ou obrigações cadastradas aqui." }
-                button {
-                    class: "link-button",
-                    onclick: move |_| on_navigate.call(View::Accounts),
-                    "Cadastrar minha primeira conta",
+                if has_accounts {
+                    p { class: "hint", "Nenhum vencimento nos próximos 30 dias." }
+                } else {
+                    p { class: "hint", "Ainda não há contas, cartões ou obrigações cadastradas aqui." }
+                    button {
+                        class: "link-button",
+                        onclick: move |_| on_navigate.call(View::Accounts),
+                        "Cadastrar minha primeira conta",
+                    }
                 }
             } else {
                 ul { class: "upcoming-list",
