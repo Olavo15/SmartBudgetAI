@@ -2,7 +2,18 @@ import uuid
 from datetime import date as date_
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, Enum as SAEnum, ForeignKey, Index, Numeric, String, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    Enum as SAEnum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -42,6 +53,11 @@ class JournalEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # índice de `user_id` sozinho (abaixo) não ajuda o filtro de data a
         # não varrer todas as linhas do usuário a cada consulta.
         Index("ix_journal_entries_user_id_occurred_on", "user_id", "occurred_on"),
+        # D3: lado referenciado da FK composta de JournalLine — Postgres
+        # exige uma constraint UNIQUE exatamente nas colunas referenciadas
+        # (id sozinho já é único pela PK, mas (id, user_id) é uma coluna a
+        # mais).
+        UniqueConstraint("id", "user_id", name="uq_journal_entries_id_user_id"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
@@ -58,11 +74,30 @@ class JournalEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class JournalLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "journal_lines"
-
-    journal_entry_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("journal_entries.id"), nullable=False, index=True
+    __table_args__ = (
+        # D3: FK composta, não uma simples journal_entry_id -> id — o banco
+        # GARANTE que user_id nunca diverge do lançamento dono, em vez de
+        # depender só da disciplina da aplicação (sempre passar o user_id
+        # certo ao criar a linha), o que uma política de RLS direta exige
+        # para não um dia mostrar/esconder a linha errada. Única FK em
+        # journal_entry_id (não há outra simples para journal_entries.id
+        # de propósito): duas FKs cobrindo a mesma coluna deixariam
+        # `JournalEntry.lines`/`JournalLine.entry` ambíguos sobre qual
+        # usar como condição de JOIN.
+        ForeignKeyConstraint(
+            ["journal_entry_id", "user_id"],
+            ["journal_entries.id", "journal_entries.user_id"],
+            name="fk_journal_lines_entry_user",
+        ),
     )
+
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    # D3: copiado do lançamento dono (JournalEntry.user_id) na criação —
+    # ver LedgerService.post_entry/reverse_entry_for_module — para a
+    # política de RLS comparar direto, sem EXISTS/junção (journal_lines é
+    # a maior tabela do sistema).
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
 

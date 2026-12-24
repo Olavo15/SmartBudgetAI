@@ -125,9 +125,11 @@ async def test_cannot_insert_row_owned_by_another_user(
 
 
 @pytest.mark.asyncio
-async def test_indirect_policy_filters_journal_lines_via_parent_entry(
+async def test_journal_lines_direct_policy_filters_by_user_id(
     engine: AsyncEngine, rls_session_factory: async_sessionmaker[AsyncSession]
 ):
+    """D3: journal_lines passou a ter política DIRETA (user_id copiado do
+    lançamento dono), não mais EXISTS com junção em journal_entries."""
     user_a, user_b, _account_a, _account_b, entry = await _create_two_users_with_accounts(engine)
 
     async with rls_session_factory() as rls_session:
@@ -168,3 +170,29 @@ async def test_rls_context_does_not_survive_commit(
         # de novo, `app.current_user_id` volta a NULL e a política nega tudo.
         result = await rls_session.execute(text("SELECT id FROM accounts WHERE id = :id"), {"id": str(account_a.id)})
         assert result.all() == []
+
+
+@pytest.mark.asyncio
+async def test_journal_lines_user_id_cannot_diverge_from_parent_entry(engine: AsyncEngine):
+    """D3: journal_lines.user_id é copiado do lançamento dono para a
+    política de RLS comparar direto (sem EXISTS/junção) — a FK composta
+    (journal_entry_id, user_id) -> journal_entries (id, user_id) garante
+    isso no BANCO, não só por disciplina da aplicação: uma linha com
+    user_id de outro usuário (mesmo que journal_entry_id aponte para um
+    lançamento de verdade) precisa ser recusada."""
+    from sqlalchemy.exc import IntegrityError
+
+    user_a, user_b, _account_a, _account_b, entry = await _create_two_users_with_accounts(engine)
+
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with session_factory() as session:
+        with pytest.raises(IntegrityError):
+            await session.execute(
+                text(
+                    "INSERT INTO journal_lines "
+                    "(id, journal_entry_id, account_id, user_id, amount, currency, created_at, updated_at) "
+                    "SELECT gen_random_uuid(), journal_entry_id, account_id, :other_user_id, amount, currency, "
+                    "now(), now() FROM journal_lines WHERE journal_entry_id = :entry_id LIMIT 1"
+                ),
+                {"other_user_id": str(user_b.id), "entry_id": str(entry.id)},
+            )

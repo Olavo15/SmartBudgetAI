@@ -30,6 +30,14 @@ _CURRENT_USER_EXPR = "NULLIF(current_setting('app.current_user_id', true), '')::
 DIRECT_USER_TABLES: list[str] = [
     "accounts",
     "journal_entries",
+    # D3: `journal_lines` é a maior tabela do sistema (uma linha por
+    # LINHA de cada lançamento contábil, não uma por lançamento) — tinha
+    # política indireta (EXISTS com junção em journal_entries), avaliada
+    # por linha. `user_id` é copiado do lançamento dono (ver migração
+    # 9e1a5c6f2b47) e mantido em sincronia por uma FK composta
+    # (journal_entry_id, user_id) -> journal_entries (id, user_id), não só
+    # por disciplina da aplicação.
+    "journal_lines",
     "credit_cards",
     "debts",
     "categorization_models",
@@ -50,11 +58,11 @@ DIRECT_USER_TABLES: list[str] = [
 ]
 
 # Tabelas sem user_id direto: dono verificado via junção com a tabela pai.
+# Ordens de grandeza menores que journal_lines (uma linha por fatura/
+# compra/parcela/alocação/aporte/mensagem, não uma por linha de
+# lançamento contábil) — o ganho de copiar user_id aqui não compensaria
+# mais uma coluna que pode ficar dessincronizada do dono real.
 INDIRECT_POLICIES: dict[str, str] = {
-    "journal_lines": f"""EXISTS (
-        SELECT 1 FROM journal_entries je
-        WHERE je.id = journal_lines.journal_entry_id AND je.user_id = {_CURRENT_USER_EXPR}
-    )""",
     "invoices": f"""EXISTS (
         SELECT 1 FROM credit_cards cc
         WHERE cc.id = invoices.card_id AND cc.user_id = {_CURRENT_USER_EXPR}

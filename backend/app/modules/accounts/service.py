@@ -181,7 +181,7 @@ class LedgerService:
 
         entry = JournalEntry(user_id=user_id, description=description, occurred_on=occurred_on)
         entry.lines = [
-            JournalLine(account_id=line.account_id, amount=line.amount, currency=line.currency)
+            JournalLine(account_id=line.account_id, user_id=user_id, amount=line.amount, currency=line.currency)
             for line in lines
         ]
         self._journal.add_entry(entry)
@@ -227,7 +227,7 @@ class LedgerService:
             reverses_entry_id=original.id,
         )
         reversal.lines = [
-            JournalLine(account_id=line.account_id, amount=-line.amount, currency=line.currency)
+            JournalLine(account_id=line.account_id, user_id=user_id, amount=-line.amount, currency=line.currency)
             for line in original.lines
         ]
         self._journal.add_entry(reversal)

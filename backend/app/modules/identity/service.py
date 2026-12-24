@@ -139,7 +139,9 @@ _TABLES_EXCLUDED_FROM_EXPORT = frozenset(
 # silenciosamente incompleto (zero linhas) sempre que chamado fora de uma
 # requisição HTTP de verdade.
 _INDIRECT_TABLE_OWNERSHIP: dict[str, str] = {
-    "journal_lines": "journal_entry_id IN (SELECT id FROM journal_entries WHERE user_id = :user_id)",
+    # D3: journal_lines tem user_id direto agora (ver app/core/rls.py) —
+    # cai no ramo `else` de delete_account/export_account_data abaixo,
+    # igual a qualquer outra tabela de DIRECT_USER_TABLES.
     "invoices": "card_id IN (SELECT id FROM credit_cards WHERE user_id = :user_id)",
     "card_purchases": "card_id IN (SELECT id FROM credit_cards WHERE user_id = :user_id)",
     "card_installments": "purchase_id IN (SELECT id FROM card_purchases WHERE card_id IN (SELECT id FROM credit_cards WHERE user_id = :user_id))",
