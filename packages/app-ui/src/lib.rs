@@ -11,8 +11,8 @@ use api_state::{ApiState, SessionRestoreOutcome};
 use components::{AppShell, TutorialOverlay};
 use pages::{
     AccountsPage, CardsPage, ChatPage, DashboardPage, LoginPage, NotificationsPage,
-    PasswordResetPage, PlanningPage, RegisterPage, ReportsPage, SecurityPage, TransactionsPage,
-    UpcomingPage,
+    PasswordResetPage, PlanningPage, ReacceptTermsPage, RegisterPage, ReportsPage, SecurityPage,
+    TransactionsPage, UpcomingPage,
 };
 use view::View;
 
@@ -142,6 +142,10 @@ pub fn App(
                     }
                 },
             }}
+        } else if api.needs_terms_reaccept() {
+            // BL-07: bloqueia o resto do app até aceitar a versão vigente
+            // dos Termos — ver ApiState::needs_terms_reaccept.
+            ReacceptTermsPage { on_accepted: move |_| {} }
         } else {
             AppShell {
                 active: view(),

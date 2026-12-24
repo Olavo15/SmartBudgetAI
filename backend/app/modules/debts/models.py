@@ -23,6 +23,14 @@ class Debt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[DebtStatus] = mapped_column(
         SAEnum(DebtStatus, name="debt_status"), nullable=False, default=DebtStatus.ACTIVE
     )
+    # BL-04: lançamento da contratação (ver DebtService.create_debt) — sem
+    # guardar o vínculo, cancelar uma dívida não tinha como estornar o
+    # principal reconhecido na criação. Aceita NULL só para dívidas
+    # criadas antes desta coluna existir; essas não podem ser canceladas
+    # (ver DebtService.cancel).
+    journal_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("journal_entries.id"), nullable=True, index=True
+    )
 
     installments: Mapped[list["DebtInstallment"]] = relationship(
         back_populates="debt", cascade="all, delete-orphan"

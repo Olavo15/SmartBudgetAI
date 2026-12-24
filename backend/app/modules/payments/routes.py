@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,5 +57,17 @@ async def create_payment(
         allocations,
         payload.currency,
     )
+    await db.commit()
+    return payment
+
+
+@router.post("/{payment_id}/reverse", response_model=PaymentResponse)
+async def reverse_payment(
+    payment_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: PaymentService = Depends(get_payment_service),
+):
+    payment = await service.reverse_payment(current_user.id, payment_id)
     await db.commit()
     return payment

@@ -177,14 +177,14 @@ class JournalRepository:
         cartão, obrigações e juros de dívida postam `JournalLine` igual a
         qualquer lançamento manual, mas NUNCA criam uma linha em
         `transactions` (só `TransactionService.record_expense/income/
-        transfer` o faz). Qualquer agregado que parta de `transactions` (ver
-        `TransactionRepository.sum_amount`) ignora 100% desses gastos — o
-        patrimônio líquido fica certo (ele já soma o razão todo), mas
-        "despesas do mês" no painel, o alerta de fechamento de mês, a
-        previsão e a avaliação de acurácia mostravam valores subestimados ou
-        zerados. Usado só para o total sem filtro de categoria (compras de
-        cartão/obrigação ainda não têm categoria — ver TransactionService.
-        monthly_amount).
+        transfer` o faz). Qualquer agregado que partisse de `transactions`
+        ignorava 100% desses gastos — o patrimônio líquido ficava certo
+        (ele já soma o razão todo), mas "despesas do mês" no painel, o
+        alerta de fechamento de mês, a previsão e a avaliação de acurácia
+        mostravam valores subestimados ou zerados. Usado para o total sem
+        filtro de categoria; ver `sum_signed_amount_by_category` para o
+        total POR categoria (BL-06), que inclui compra de cartão,
+        obrigação e regra recorrente.
 
         Soma COM SINAL, não `abs()`: um estorno (`LedgerService.reverse_entry`)
         posta a mesma conta com o sinal invertido — somar `abs()` dos dois
@@ -207,3 +207,52 @@ class JournalRepository:
             )
         )
         return normal_balance_sign(account_type) * Decimal(result.scalar_one())
+
+    async def sum_signed_amount_by_category(
+        self, user_id: uuid.UUID, account_type: AccountType, start: date, end: date
+    ) -> dict[uuid.UUID | None, Decimal]:
+        """BL-06: mesma soma COM SINAL de `sum_signed_amount_by_account_type`
+        (ver lá o porquê do sinal), agregada por `JournalEntry.category_id`
+        — fonte única de "gasto por categoria" que também inclui compra de
+        cartão, obrigação e regra recorrente (ver TransactionService.
+        monthly_amounts_by_category). A chave `None` é o total SEM
+        categoria."""
+        sign = normal_balance_sign(account_type)
+        result = await self._session.execute(
+            select(JournalEntry.category_id, func.coalesce(func.sum(JournalLine.amount), 0))
+            .select_from(JournalLine)
+            .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+            .join(Account, JournalLine.account_id == Account.id)
+            .where(
+                JournalEntry.user_id == user_id,
+                Account.type == account_type,
+                JournalEntry.occurred_on >= start,
+                JournalEntry.occurred_on < end,
+            )
+            .group_by(JournalEntry.category_id)
+        )
+        return {category_id: sign * Decimal(total) for category_id, total in result.all()}
+
+    async def sum_signed_amount_by_month_and_category(
+        self, user_id: uuid.UUID, account_type: AccountType, start: date, end: date
+    ) -> dict[tuple[date, uuid.UUID | None], Decimal]:
+        """Mesma agregação de `sum_signed_amount_by_category`, mas por (mês,
+        categoria) — usado por BehaviorService.category_habits."""
+        sign = normal_balance_sign(account_type)
+        month_start = func.date_trunc("month", JournalEntry.occurred_on).label("month_start")
+        result = await self._session.execute(
+            select(month_start, JournalEntry.category_id, func.coalesce(func.sum(JournalLine.amount), 0))
+            .select_from(JournalLine)
+            .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+            .join(Account, JournalLine.account_id == Account.id)
+            .where(
+                JournalEntry.user_id == user_id,
+                Account.type == account_type,
+                JournalEntry.occurred_on >= start,
+                JournalEntry.occurred_on < end,
+            )
+            .group_by(month_start, JournalEntry.category_id)
+        )
+        return {
+            (bucket.date(), category_id): sign * Decimal(total) for bucket, category_id, total in result.all()
+        }

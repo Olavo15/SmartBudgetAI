@@ -17,7 +17,7 @@ pub use accounts::AccountsPage;
 pub use cards::CardsPage;
 pub use chat::ChatPage;
 pub use dashboard::DashboardPage;
-pub use legal::LegalPage;
+pub use legal::{ReacceptTermsPage, LegalPage, CURRENT_TERMS_VERSION};
 pub use login::LoginPage;
 pub use notifications::NotificationsPage;
 pub use password_reset::PasswordResetPage;

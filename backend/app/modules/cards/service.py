@@ -24,6 +24,7 @@ from app.modules.cards.repository import (
     CreditCardRepository,
     InvoiceRepository,
 )
+from app.modules.transactions.repository import CategoryRepository
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class CardService:
         self._purchases = CardPurchaseRepository(session)
         self._installments = CardInstallmentRepository(session)
         self._ledger = LedgerService(session)
+        self._categories = CategoryRepository(session)
 
     async def create_card(
         self,
@@ -231,6 +233,7 @@ class CardService:
         expense_account_id: uuid.UUID,
         installments_count: int = 1,
         currency: str = "BRL",
+        category_id: uuid.UUID | None = None,
     ) -> CardPurchase:
         # A2: trava o cartão ANTES de checar o limite disponível — sem isto,
         # N compras concorrentes liam o mesmo limite disponível antes de
@@ -250,6 +253,17 @@ class CardService:
         if installments_count <= 0:
             raise ValidationAppError("Número de parcelas deve ser positivo.")
 
+        # BL-06: sem categoria, uma compra de cartão nunca contava no
+        # orçamento da categoria (orçamento lia só a tabela `transactions`,
+        # que uma compra de cartão nunca cria — ver LedgerService.
+        # sum_income_or_expense_by_category).
+        if category_id is not None:
+            category = await self._categories.get_by_id(category_id)
+            if category is None:
+                raise NotFoundError("Categoria não encontrada.")
+            if category.user_id != user_id:
+                raise ForbiddenError("Categoria não pertence ao usuário.")
+
         committed = await self._installments.sum_pending_amount_for_card(card.id)
         available = card.credit_limit - committed
         if total_amount > available:
@@ -265,6 +279,7 @@ class CardService:
                 PostedLine(expense_account_id, total_amount, currency),
                 PostedLine(card.liability_account_id, -total_amount, currency),
             ],
+            category_id=category_id,
         )
 
         purchase = CardPurchase(
@@ -274,6 +289,7 @@ class CardService:
             description=description,
             purchase_date=purchase_date,
             total_amount=total_amount,
+            category_id=category_id,
         )
         self._purchases.add(purchase)
         await self._db.flush()
@@ -354,7 +370,7 @@ class CardService:
     ) -> list[tuple[Invoice, str, Decimal]]:
         return await self._installments.list_pending_invoices_for_user(user_id, horizon)
 
-    async def mark_invoice_paid(self, user_id: uuid.UUID, invoice_id: uuid.UUID) -> Invoice:
+    async def mark_invoice_paid(self, user_id: uuid.UUID, invoice_id: uuid.UUID, payment_id: uuid.UUID) -> Invoice:
         """Chamado pelo módulo Payments após a liquidação; não exposto como rota própria."""
         invoice = await self.get_invoice(user_id, invoice_id)
         if invoice.status == InvoiceStatus.PAID:
@@ -364,6 +380,31 @@ class CardService:
         for installment in await self._installments.list_for_invoice(invoice.id):
             if installment.status == CardInstallmentStatus.PENDING:
                 installment.status = CardInstallmentStatus.PAID
+                # BL-04: guarda qual pagamento quitou esta parcela — ver
+                # revert_invoice_payment, chamado ao estornar o pagamento.
+                # Sem o vínculo, uma fatura reaberta por uma compra nova
+                # (ver _get_or_create_invoice) e paga de novo não teria
+                # como distinguir as parcelas quitadas por ESTE pagamento
+                # das quitadas por um pagamento anterior já válido.
+                installment.paid_by_payment_id = payment_id
+
+        await self._db.flush()
+        return invoice
+
+    async def revert_invoice_payment(self, user_id: uuid.UUID, invoice_id: uuid.UUID, payment_id: uuid.UUID) -> Invoice:
+        """Chamado por PaymentService.reverse_payment ao desfazer um
+        pagamento. Não exposto como rota própria."""
+        invoice, _ = await self.get_card_for_invoice_for_update(user_id, invoice_id)
+        installments = await self._installments.list_for_invoice(invoice.id)
+        reverted = [i for i in installments if i.paid_by_payment_id == payment_id]
+        if not reverted:
+            raise ValidationAppError("Nenhuma parcela desta fatura foi paga por este pagamento.")
+
+        for installment in reverted:
+            installment.status = CardInstallmentStatus.PENDING
+            installment.paid_by_payment_id = None
+        if invoice.status == InvoiceStatus.PAID:
+            invoice.status = InvoiceStatus.OPEN
 
         await self._db.flush()
         return invoice

@@ -57,3 +57,15 @@ async def list_installments(
     service: DebtService = Depends(get_debt_service),
 ) -> list:
     return await service.list_installments(current_user.id, debt_id)
+
+
+@router.post("/{debt_id}/cancel", response_model=DebtResponse)
+async def cancel_debt(
+    debt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: DebtService = Depends(get_debt_service),
+):
+    debt = await service.cancel(current_user.id, debt_id)
+    await db.commit()
+    return debt

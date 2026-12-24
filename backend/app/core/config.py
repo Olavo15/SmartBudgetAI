@@ -39,7 +39,13 @@ class Settings(BaseSettings):
     # todo segredo existente ser re-cifrado com a nova.
     mfa_encryption_keys: list[str] = []
     session_expire_days: int = 30
-    environment: str = "development"
+    # BL-02: sem default. Um ambiente de produção que esqueça de propagar
+    # esta variável ao contêiner não deve subir silenciosamente como
+    # "development" — isso pularia validate_secrets_configured,
+    # validate_cors_configured e validate_email_provider_configured, as
+    # três checagens que existem justamente para impedir subir em produção
+    # com segredo padrão, CORS de localhost ou sem provedor de e-mail.
+    environment: str
     # Fail-safe deliberado: expor o token de reset de senha na resposta da
     # API (ver app/core/email.py) exige esta flag explícita, em vez de
     # depender de `environment != "production"` — um texto livre cujo

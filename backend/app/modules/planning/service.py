@@ -34,6 +34,7 @@ class MonthSummary:
     budgeted_total: Decimal
     spent_total: Decimal
     categories: list[CategoryBudget]
+    uncategorized_spent: Decimal
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,10 @@ class PlanningService:
         spent_by_category = await self._transactions.monthly_amounts_by_category(
             user_id, TransactionKind.EXPENSE, month_start, month_end
         )
+        # BL-06: a chave None agrupa gasto sem categoria (compra de
+        # cartão/obrigação sem categoria escolhida, ou transação deixada
+        # sem categoria) — ver JournalRepository.sum_signed_amount_by_category.
+        uncategorized_spent = spent_by_category.get(None, Decimal("0"))
         categories: list[CategoryBudget] = []
         budgeted_total = Decimal("0")
         spent_total = Decimal("0")
@@ -115,7 +120,11 @@ class PlanningService:
             spent_total += spent
 
         return MonthSummary(
-            month=month_start, budgeted_total=budgeted_total, spent_total=spent_total, categories=categories
+            month=month_start,
+            budgeted_total=budgeted_total,
+            spent_total=spent_total,
+            categories=categories,
+            uncategorized_spent=uncategorized_spent,
         )
 
     async def create_goal(

@@ -6,6 +6,13 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 _PASSWORD_MIN_LENGTH = 8
 
+# BL-07: versão vigente dos Termos de Uso/Política de Privacidade (ver
+# packages/app-ui/src/pages/legal.rs, que precisa manter o MESMO valor).
+# Incrementar sempre que o texto mudar de forma relevante — quem aceitou
+# uma versão antiga precisa ver e aceitar a nova antes de continuar
+# usando o app (ver IdentityService.accept_terms).
+CURRENT_TERMS_VERSION = "2"
+
 
 def _validate_password_strength(password: str) -> str:
     """Espelha no backend as mesmas regras já mostradas como feedback visual
@@ -47,6 +54,20 @@ class RegisterRequest(BaseModel):
     def _password_strength(cls, value: str) -> str:
         return _validate_password_strength(value)
 
+    @field_validator("terms_version")
+    @classmethod
+    def _must_be_current_version(cls, value: str) -> str:
+        # BL-07: o servidor aceitava qualquer texto como "aceite" — um
+        # cliente desatualizado (ou uma chamada manual) podia gravar
+        # `terms_version="qualquer coisa"` como se fosse um consentimento
+        # válido. Só a versão vigente conta como aceite de verdade.
+        if value != CURRENT_TERMS_VERSION:
+            raise ValueError(
+                f"Versão dos Termos desatualizada (recebida: {value!r}, vigente: "
+                f"{CURRENT_TERMS_VERSION!r}). Atualize o aplicativo e aceite os Termos de novo."
+            )
+        return value
+
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -68,6 +89,24 @@ class ChangePasswordRequest(BaseModel):
     @classmethod
     def _password_strength(cls, value: str) -> str:
         return _validate_password_strength(value)
+
+
+class AcceptTermsRequest(BaseModel):
+    """BL-07: quem aceitou uma versão antiga dos Termos (ver
+    IdentityService.accept_terms) precisa aceitar a vigente antes de
+    continuar — o mesmo texto de ValueError de RegisterRequest."""
+
+    terms_version: str = Field(min_length=1)
+
+    @field_validator("terms_version")
+    @classmethod
+    def _must_be_current_version(cls, value: str) -> str:
+        if value != CURRENT_TERMS_VERSION:
+            raise ValueError(
+                f"Versão dos Termos desatualizada (recebida: {value!r}, vigente: "
+                f"{CURRENT_TERMS_VERSION!r}). Atualize o aplicativo e aceite os Termos de novo."
+            )
+        return value
 
 
 class UserResponse(BaseModel):

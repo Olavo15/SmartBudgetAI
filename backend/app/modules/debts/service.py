@@ -76,7 +76,7 @@ class DebtService:
             liability_account = await self._ledger.get_account(user_id, liability_account_id)
             equity_account = await self._ledger.get_or_create_opening_balance_account(user_id, currency)
             sign = normal_balance_sign(liability_account.type)
-            await self._ledger.post_entry(
+            contracting_entry = await self._ledger.post_entry(
                 user_id,
                 f"Dívida já existente: {name}",
                 effective_date,
@@ -88,7 +88,7 @@ class DebtService:
         else:
             # Principal de empréstimo NOVO não é receita: debita caixa (na
             # data em que o dinheiro de verdade entrou), credita o passivo.
-            await self._ledger.post_entry(
+            contracting_entry = await self._ledger.post_entry(
                 user_id,
                 f"Contratação: {name}",
                 effective_date,
@@ -105,6 +105,7 @@ class DebtService:
             principal_amount=principal_amount,
             interest_rate=interest_rate,
             interest_expense_account_id=interest_expense_account_id,
+            journal_entry_id=contracting_entry.id,
         )
         self._debts.add(debt)
         await self._db.flush()
@@ -179,3 +180,50 @@ class DebtService:
             debt.status = DebtStatus.SETTLED
 
         return installment
+
+    async def revert_installment_to_pending(self, user_id: uuid.UUID, installment_id: uuid.UUID) -> DebtInstallment:
+        """Chamado por PaymentService.reverse_payment ao desfazer um
+        pagamento. Não exposto como rota própria."""
+        installment = await self.get_installment_for_update(user_id, installment_id)
+        if installment.status != InstallmentStatus.PAID:
+            raise ValidationAppError("Só é possível reverter uma parcela paga.")
+        installment.status = InstallmentStatus.PENDING
+        await self._db.flush()
+
+        debt = await self._debts.get_by_id(installment.debt_id)
+        if debt is not None and debt.status == DebtStatus.SETTLED:
+            debt.status = DebtStatus.ACTIVE
+        return installment
+
+    async def get_debt_for_update(self, user_id: uuid.UUID, debt_id: uuid.UUID) -> Debt:
+        """Mesma checagem de `get_debt`, mas travando a linha (A2) — usado
+        por `cancel`, que decide se a dívida pode ser cancelada."""
+        debt = await self._debts.get_by_id_for_update(debt_id)
+        if debt is None:
+            raise NotFoundError("Dívida não encontrada.")
+        if debt.user_id != user_id:
+            raise ForbiddenError("Dívida não pertence ao usuário.")
+        return debt
+
+    async def cancel(self, user_id: uuid.UUID, debt_id: uuid.UUID) -> Debt:
+        """BL-04: antes, uma dívida cadastrada com erro não tinha conserto —
+        só cancela se nenhuma parcela já foi paga, e estorna o principal
+        reconhecido na contratação (ver create_debt)."""
+        debt = await self.get_debt_for_update(user_id, debt_id)
+        if debt.status == DebtStatus.CANCELED:
+            raise ValidationAppError("Dívida já cancelada.")
+        installments = await self._installments.list_for_debt(debt.id)
+        if any(i.status == InstallmentStatus.PAID for i in installments):
+            raise ValidationAppError("Não é possível cancelar uma dívida com parcelas já pagas.")
+        if debt.journal_entry_id is None:
+            raise ValidationAppError(
+                "Esta dívida foi criada antes do estorno de contratação existir e não pode ser cancelada."
+            )
+
+        await self._ledger.reverse_entry_for_module(user_id, debt.journal_entry_id)
+        for installment in installments:
+            if installment.status == InstallmentStatus.PENDING:
+                installment.status = InstallmentStatus.CANCELED
+        debt.status = DebtStatus.CANCELED
+        await self._db.flush()
+        return debt

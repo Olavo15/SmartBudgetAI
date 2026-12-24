@@ -5,6 +5,8 @@ teste."""
 
 import httpx
 
+from app.modules.identity.schemas import CURRENT_TERMS_VERSION
+
 _STRONG_PASSWORD = "Senha-Forte-123!"
 
 
@@ -14,7 +16,12 @@ async def register_and_login(client: httpx.AsyncClient, email: str) -> str:
     testes não precisa criar nada antes de lançar uma transação."""
     register_response = await client.post(
         "/api/v1/auth/register",
-        json={"email": email, "password": _STRONG_PASSWORD, "name": "Teste HTTP", "terms_version": "v1"},
+        json={
+            "email": email,
+            "password": _STRONG_PASSWORD,
+            "name": "Teste HTTP",
+            "terms_version": CURRENT_TERMS_VERSION,
+        },
     )
     assert register_response.status_code == 201, register_response.text
 

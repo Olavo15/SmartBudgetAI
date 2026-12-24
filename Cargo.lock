@@ -32,6 +32,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs",
+ "jni",
+ "ndk-context",
  "reqwest",
  "rust_decimal",
  "serde",

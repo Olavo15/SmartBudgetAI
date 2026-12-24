@@ -1,0 +1,21 @@
+[application]
+out_dir = "dist"
+
+# BL-08: sem isto, o pacote saía com a identidade de exemplo do dx-cli
+# (`com.example.Mobile`) — o identificador não pode mais ser trocado depois
+# do primeiro envio à Play Store, então precisa estar certo antes do
+# primeiro build de release.
+[bundle]
+identifier = "com.olavoregis.smartbudgetai"
+publisher = "Olavo Regis"
+icon = ["assets/icon.png"]
+
+# BL-08: desde 31/08/2026 a Play Store exige target_sdk 36 para apps
+# novos (https://support.google.com/googleplay/android-developer/answer/11926878) —
+# o default do dx-cli (34) é recusado no upload. compile_sdk acompanha a
+# mesma versão; min_sdk 24 é o mínimo que o próprio dioxus mobile declara
+# suportar.
+[android]
+min_sdk = 24
+target_sdk = 36
+compile_sdk = 36

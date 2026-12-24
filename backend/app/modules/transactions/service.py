@@ -84,6 +84,7 @@ class TransactionService:
                 PostedLine(expense_account_id, amount, currency),
                 PostedLine(from_account_id, -amount, currency),
             ],
+            category_id=category_id,
         )
         transaction = Transaction(
             user_id=user_id,
@@ -119,6 +120,7 @@ class TransactionService:
                 PostedLine(to_account_id, amount, currency),
                 PostedLine(income_account_id, -amount, currency),
             ],
+            category_id=category_id,
         )
         transaction = Transaction(
             user_id=user_id,
@@ -385,6 +387,11 @@ class TransactionService:
             if category_id is not None:
                 await self._get_owned_category(user_id, category_id)
             transaction.category_id = category_id
+            # BL-06: mantém journal_entries.category_id (fonte do "gasto
+            # por categoria") em sincronia — sem isto, recategorizar uma
+            # transação continuava contando no orçamento da categoria
+            # antiga.
+            entry.category_id = category_id
 
         await self._db.flush()
         return transaction
@@ -425,6 +432,9 @@ class TransactionService:
             raise ForbiddenError("Transação não pertence ao usuário.")
         await self._get_owned_category(user_id, category_id)
         transaction.category_id = category_id
+        # BL-06: mesma sincronia de update_transaction — ver lá.
+        entry = await self._ledger.get_entry(user_id, transaction.journal_entry_id)
+        entry.category_id = category_id
         await self._db.flush()
         return transaction
 
@@ -439,14 +449,14 @@ class TransactionService:
         end: date,
         category_id: uuid.UUID | None = None,
     ) -> Decimal:
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
         if category_id is not None:
-            # Filtro por categoria: hoje só transações lançadas manualmente
-            # (record_expense/income/transfer) têm categoria — compras de
-            # cartão e obrigações ainda não aceitam categoria na criação, por
-            # isso o total "por categoria" continua partindo da tabela
-            # `transactions`. Limitação conhecida: gasto de cartão não entra
-            # no acompanhamento de orçamento por categoria ainda.
-            return await self._transactions.sum_amount(user_id, kind, start, end, category_id)
+            # BL-06: soma direto do razão, agregada por categoria — ao
+            # contrário da tabela `transactions` (que nunca vê compra de
+            # cartão, obrigação ou regra recorrente), journal_entries.
+            # category_id cobre qualquer lançamento categorizado.
+            by_category = await self._ledger.sum_income_or_expense_by_category(user_id, side_type, start, end)
+            return by_category.get(category_id, Decimal("0"))
 
         # Sem filtro de categoria: soma direto do razão, não da tabela
         # `transactions` — inclui compras de cartão, obrigações e juros de
@@ -456,20 +466,22 @@ class TransactionService:
         # previsão e a avaliação de acurácia ficavam subestimados ou
         # zerados sempre que o gasto real viesse do cartão ou de uma
         # obrigação, não de um lançamento manual.
-        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
         return await self._ledger.sum_income_or_expense(user_id, side_type, start, end)
 
     async def monthly_amounts_by_category(
         self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
-    ) -> dict[uuid.UUID, Decimal]:
-        """A16: versão em lote de `monthly_amount` com `category_id` — uma
-        consulta agregada em vez de uma por categoria."""
-        return await self._transactions.sum_amounts_by_category(user_id, kind, start, end)
+    ) -> dict[uuid.UUID | None, Decimal]:
+        """BL-06: agregado por categoria direto do razão — inclui compra de
+        cartão, obrigação e regra recorrente (que nunca criam uma
+        `Transaction`, só uma `JournalEntry`). A chave `None` é o total SEM
+        categoria (ver reports.CategorySpend "Sem categoria")."""
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
+        return await self._ledger.sum_income_or_expense_by_category(user_id, side_type, start, end)
 
     async def monthly_amounts_by_month_and_category(
         self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
-    ) -> dict[tuple[date, uuid.UUID], Decimal]:
-        """A16: versão em lote de `monthly_amount` com `category_id` cobrindo
-        VÁRIOS meses de uma vez — uma consulta agregada por (mês, categoria)
-        em vez de uma por categoria por mês."""
-        return await self._transactions.sum_amounts_by_month_and_category(user_id, kind, start, end)
+    ) -> dict[tuple[date, uuid.UUID | None], Decimal]:
+        """BL-06: mesma agregação de `monthly_amounts_by_category`, mas por
+        (mês, categoria) — usado por BehaviorService.category_habits."""
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
+        return await self._ledger.sum_income_or_expense_by_month_and_category(user_id, side_type, start, end)

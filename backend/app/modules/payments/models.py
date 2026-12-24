@@ -1,8 +1,8 @@
 import uuid
-from datetime import date as date_
+from datetime import date as date_, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, Enum as SAEnum, ForeignKey, Numeric, String
+from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -20,6 +20,10 @@ class Payment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     paid_on: Mapped[date_] = mapped_column(Date, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    # BL-04: antes, não havia como desfazer um pagamento feito com o valor
+    # errado — o estorno genérico (accounts/routes.py) recusa lançamentos
+    # com dono de módulo. Ver PaymentService.reverse_payment.
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     allocations: Mapped[list["PaymentAllocation"]] = relationship(
         back_populates="payment", cascade="all, delete-orphan"

@@ -1,11 +1,11 @@
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ValidationAppError
+from app.core.errors import ForbiddenError, NotFoundError, ValidationAppError
 from app.modules.accounts.domain import AccountType
 from app.modules.accounts.service import LedgerService, PostedLine
 from app.modules.cards.domain import InvoiceStatus
@@ -166,7 +166,7 @@ class PaymentService:
             elif allocation.target_type == PaymentTargetType.DEBT_INSTALLMENT:
                 await self._debts.mark_installment_paid(user_id, allocation.target_id)
             elif allocation.target_type == PaymentTargetType.INVOICE:
-                await self._cards.mark_invoice_paid(user_id, allocation.target_id)
+                await self._cards.mark_invoice_paid(user_id, allocation.target_id, payment.id)
 
         await self._db.flush()
         return payment
@@ -175,3 +175,31 @@ class PaymentService:
         self, user_id: uuid.UUID, before: tuple[date, uuid.UUID] | None = None, limit: int | None = None
     ) -> list[Payment]:
         return await self._payments.list_for_user(user_id, before=before, limit=limit)
+
+    async def reverse_payment(self, user_id: uuid.UUID, payment_id: uuid.UUID) -> Payment:
+        """BL-04: um pagamento registrado com o valor errado (ou na conta
+        errada) não tinha como ser desfeito — o estorno genérico
+        (accounts/routes.py) recusa lançamentos com dono de módulo."""
+        payment = await self._payments.get_by_id_for_update(payment_id)
+        if payment is None:
+            raise NotFoundError("Pagamento não encontrado.")
+        if payment.user_id != user_id:
+            raise ForbiddenError("Pagamento não pertence ao usuário.")
+        if payment.reversed_at is not None:
+            raise ValidationAppError("Pagamento já estornado.")
+
+        # `reverse_entry_for_module`, não `reverse_entry`: este lançamento
+        # tem dono (este pagamento) — ver A19.
+        await self._ledger.reverse_entry_for_module(user_id, payment.journal_entry_id)
+
+        for allocation in payment.allocations:
+            if allocation.target_type == PaymentTargetType.OBLIGATION:
+                await self._obligations.revert_to_pending(user_id, allocation.target_id)
+            elif allocation.target_type == PaymentTargetType.DEBT_INSTALLMENT:
+                await self._debts.revert_installment_to_pending(user_id, allocation.target_id)
+            elif allocation.target_type == PaymentTargetType.INVOICE:
+                await self._cards.revert_invoice_payment(user_id, allocation.target_id, payment.id)
+
+        payment.reversed_at = datetime.now(UTC)
+        await self._db.flush()
+        return payment

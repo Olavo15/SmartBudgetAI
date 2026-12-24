@@ -48,6 +48,9 @@ class CardPurchaseCreateRequest(BaseModel):
     expense_account_id: uuid.UUID
     installments_count: int = Field(default=1, ge=1, le=72)
     currency: CurrencyCode = "BRL"
+    # BL-06: sem isto, uma compra de cartão nunca contava no orçamento da
+    # categoria (ver CardService.register_purchase).
+    category_id: uuid.UUID | None = None
 
 
 class CardPurchaseResponse(BaseModel):
@@ -58,6 +61,7 @@ class CardPurchaseResponse(BaseModel):
     purchase_date: date
     total_amount: Decimal
     is_reversed: bool
+    category_id: uuid.UUID | None
 
 
 class InvoiceResponse(BaseModel):

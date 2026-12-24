@@ -296,6 +296,14 @@ class DashboardService:
             amount = category_totals.get(category.id, Decimal("0"))
             if amount > 0:
                 category_breakdown.append(CategorySpend(category=category.name, amount=amount))
+        # BL-06: "Sem categoria" — compra de cartão, obrigação ou
+        # transação lançados sem escolher uma categoria. Sem esta linha, a
+        # soma do detalhamento por categoria nunca fechava com "Despesas
+        # do mês" (ver _month_totals) sempre que houvesse gasto não
+        # categorizado.
+        uncategorized = category_totals.get(None, Decimal("0"))
+        if uncategorized > 0:
+            category_breakdown.append(CategorySpend(category="Sem categoria", amount=uncategorized))
         category_breakdown.sort(key=lambda c: c.amount, reverse=True)
 
         highlights: list[Highlight] = []

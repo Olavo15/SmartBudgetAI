@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
@@ -39,3 +39,4 @@ class PaymentResponse(BaseModel):
     source_account_id: uuid.UUID
     total_amount: Decimal
     allocations: list[AllocationResponse]
+    reversed_at: datetime | None

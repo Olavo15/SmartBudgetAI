@@ -21,6 +21,18 @@ class PaymentRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_id_for_update(self, payment_id: uuid.UUID) -> Payment | None:
+        """A2: trava a linha — usado por PaymentService.reverse_payment,
+        para dois estornos concorrentes do mesmo pagamento não passarem os
+        dois."""
+        result = await self._session.execute(
+            select(Payment)
+            .options(selectinload(Payment.allocations))
+            .where(Payment.id == payment_id)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
     async def list_for_user(
         self, user_id: uuid.UUID, before: tuple[date, uuid.UUID] | None = None, limit: int | None = None
     ) -> list[Payment]:

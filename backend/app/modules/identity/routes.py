@@ -8,6 +8,7 @@ from app.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user, get_identity_service
 from app.modules.identity.models import User
 from app.modules.identity.schemas import (
+    AcceptTermsRequest,
     AccountDeletionRequest,
     ChangePasswordRequest,
     LoginRequest,
@@ -187,6 +188,18 @@ async def update_profile(
     identity_service: IdentityService = Depends(get_identity_service),
 ) -> User:
     user = await identity_service.update_profile(current_user, payload.name)
+    await db.commit()
+    return user
+
+
+@router.post("/me/accept-terms", response_model=UserResponse)
+async def accept_terms(
+    payload: AcceptTermsRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    identity_service: IdentityService = Depends(get_identity_service),
+) -> User:
+    user = await identity_service.accept_terms(current_user, payload.terms_version)
     await db.commit()
     return user
 

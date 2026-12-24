@@ -35,6 +35,7 @@ def _summary_response(summary: MonthSummary) -> MonthSummaryResponse:
         spent_total=summary.spent_total,
         available=available,
         percent_used=percent_used,
+        uncategorized_spent=summary.uncategorized_spent,
         categories=[
             {
                 "budget_id": c.budget.id,

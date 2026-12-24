@@ -1,7 +1,8 @@
 use app_core::types::{
-    AccountResponse, AccountType, AllocationRequest, DebtCreateRequest, DebtInstallmentResponse, DebtResponse,
-    GenerateOccurrencesRequest, InstallmentStatus, ObligationCreateRequest, ObligationResponse, ObligationStatus,
-    PaymentCreateRequest, PaymentTargetType, RecurrenceFrequency, RecurringRuleCreateRequest,
+    AccountResponse, AccountType, AllocationRequest, CategoryKind, CategoryResponse, DebtCreateRequest,
+    DebtInstallmentResponse, DebtResponse, InstallmentStatus, ObligationCreateRequest, ObligationResponse,
+    ObligationStatus, PaymentCreateRequest, PaymentResponse, PaymentTargetType, RecurrenceFrequency,
+    RecurringRuleCreateRequest, RecurringRuleEndRequest, RecurringRuleResponse,
 };
 use chrono::{Datelike, Local, NaiveDate};
 use dioxus::prelude::*;
@@ -79,6 +80,10 @@ pub fn UpcomingPage() -> Element {
                                 }
                             },
                         }}
+                        RecurringRulesSection {
+                            refresh_token: refresh(),
+                            on_changed: move |_| refresh.set(refresh() + 1),
+                        }
                         h3 { "Dívidas" }
                         NewDebtForm {
                             accounts: account_list.clone(),
@@ -101,6 +106,10 @@ pub fn UpcomingPage() -> Element {
                                 }
                             },
                         }}
+                        RecentPaymentsSection {
+                            refresh_token: refresh(),
+                            on_changed: move |_| refresh.set(refresh() + 1),
+                        }
                     }
                 }
             }}
@@ -111,6 +120,29 @@ pub fn UpcomingPage() -> Element {
 #[component]
 fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
+    let categories = use_resource(move || {
+        let api = api.clone();
+        async move { api.client().list_categories().await }
+    });
+
+    rsx! {
+        {match &*categories.read() {
+            None => rsx! { p { "Carregando categorias..." } },
+            Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
+            Some(Ok(list)) => rsx! {
+                NewObligationFormInner { accounts: accounts.clone(), categories: list.clone(), on_created }
+            },
+        }}
+    }
+}
+
+#[component]
+fn NewObligationFormInner(
+    accounts: Vec<AccountResponse>,
+    categories: Vec<CategoryResponse>,
+    on_created: EventHandler<()>,
+) -> Element {
+    let api = use_context::<ApiState>();
     let mut name = use_signal(String::new);
     let mut amount = use_signal(String::new);
     let mut due_date = use_signal(|| Local::now().date_naive().to_string());
@@ -120,6 +152,8 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
 
     let expense_accounts = accounts_of_kind(&accounts, AccountType::Expense);
     let liability_accounts = accounts_of_kind(&accounts, AccountType::Liability);
+    let expense_categories: Vec<CategoryResponse> =
+        categories.iter().filter(|c| c.kind == CategoryKind::Expense).cloned().collect();
     let mut expense_account_id = use_signal({
         let expense_accounts = expense_accounts.clone();
         move || expense_accounts.first().map(|a| a.id)
@@ -128,6 +162,9 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
         let liability_accounts = liability_accounts.clone();
         move || liability_accounts.first().map(|a| a.id)
     });
+    // BL-06: sem categoria, uma conta a pagar (ou regra recorrente) nunca
+    // contava no orçamento da categoria.
+    let mut category_id = use_signal(|| None::<Uuid>);
 
     // A18: liga `is_saving` antes do `spawn` — um duplo clique não pode
     // disparar duas chamadas de criação antes da primeira sequer rodar.
@@ -140,6 +177,7 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
         let amount_value = amount();
         let due_date_value = due_date();
         let recurring = is_recurring();
+        let category_value = category_id();
         let Some(expense_id) = expense_account_id() else {
             error.set(Some("Cadastre uma conta de despesa primeiro.".to_string()));
             return;
@@ -163,12 +201,12 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
             };
 
             let result = if recurring {
-                // A regra recorrente só cria ocorrências FUTURAS sozinha (ver
-                // job diário em backend/app/scheduler.py) — sem gerar a
-                // primeira aqui, quem cadastra uma conta mensal hoje só veria
-                // a primeira cobrança amanhã, quando o cron rodar.
-                match api
-                    .client()
+                // BL-05: o backend já gera a primeira ocorrência (due_date
+                // == start_date) na mesma chamada que cria a regra — antes,
+                // isso exigia um segundo POST, e se ele falhasse a pessoa
+                // tentava de novo e acabava com duas regras idênticas
+                // rodando para sempre (ver ObligationService.create_rule).
+                api.client()
                     .create_recurring_rule(&RecurringRuleCreateRequest {
                         name: name_value.clone(),
                         amount: amount_decimal,
@@ -177,19 +215,10 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
                         expense_account_id: expense_id,
                         liability_account_id: liability_id,
                         end_date: None,
+                        category_id: category_value,
                     })
                     .await
-                {
-                    Ok(rule) => api
-                        .client()
-                        .generate_recurring_occurrences(
-                            rule.id,
-                            &GenerateOccurrencesRequest { up_to: due_date_parsed, currency: "BRL".to_string() },
-                        )
-                        .await
-                        .map(|_| ()),
-                    Err(err) => Err(err),
-                }
+                    .map(|_| ())
             } else {
                 api.client()
                     .create_obligation(&ObligationCreateRequest {
@@ -199,6 +228,7 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
                         expense_account_id: expense_id,
                         liability_account_id: liability_id,
                         currency: "BRL".to_string(),
+                        category_id: category_value,
                     })
                     .await
                     .map(|_| ())
@@ -274,6 +304,15 @@ fn NewObligationForm(accounts: Vec<AccountResponse>, on_created: EventHandler<()
                     }
                     for account in liability_accounts.iter() {
                         option { value: "{account.id}", "{account.name}" }
+                    }
+                }
+                label { r#for: "new-obligation-category", class: "visually-hidden", "Categoria" }
+                select {
+                    id: "new-obligation-category",
+                    onchange: move |event| category_id.set(Uuid::parse_str(&event.value()).ok()),
+                    option { value: "", "Sem categoria" }
+                    for category in expense_categories.iter() {
+                        option { value: "{category.id}", "{category.name}" }
                     }
                 }
                 button { disabled: is_saving(), onclick: submit, "+ Conta a pagar" }
@@ -373,22 +412,43 @@ fn ObligationRow(
         let cash_accounts = cash_accounts.clone();
         move || cash_accounts.first().map(|a| a.id)
     });
+    // BL-04: data fixa em hoje — quem registra na segunda o que pagou na
+    // sexta gravava a data errada, sem volta.
+    let mut paid_on = use_signal(|| Local::now().date_naive().to_string());
 
-    let cancel = move |_| {
-        let api = api.clone();
-        let obligation_id = obligation.id;
-        is_canceling.set(true);
-        error.set(None);
-        spawn(async move {
-            match api.client().cancel_obligation(obligation_id).await {
-                Ok(_) => {
-                    on_changed.call(());
-                    confirming_cancel.set(false);
+    // BL-05: cancelar uma ocorrência de uma conta recorrente não afetava a
+    // regra — o job diário continuava gerando a próxima para sempre.
+    // Quando a conta tem uma regra por trás, pergunta se é só esta
+    // ocorrência ou esta e as próximas (que encerra a regra também).
+    let mut cancel = {
+        let recurring_rule_id = obligation.recurring_rule_id;
+        let due_date = obligation.due_date;
+        move |end_rule_too: bool| {
+            let api = api.clone();
+            let obligation_id = obligation.id;
+            is_canceling.set(true);
+            error.set(None);
+            spawn(async move {
+                let result = api.client().cancel_obligation(obligation_id).await;
+                let result = match (result, recurring_rule_id, end_rule_too) {
+                    (Ok(_), Some(rule_id), true) => api
+                        .client()
+                        .end_recurring_rule(rule_id, &RecurringRuleEndRequest { end_date: due_date })
+                        .await
+                        .map(|_| ()),
+                    (Ok(_), _, _) => Ok(()),
+                    (Err(err), _, _) => Err(err),
+                };
+                match result {
+                    Ok(()) => {
+                        on_changed.call(());
+                        confirming_cancel.set(false);
+                    }
+                    Err(err) => error.set(Some(format!("Não foi possível cancelar: {err}"))),
                 }
-                Err(err) => error.set(Some(format!("Não foi possível cancelar: {err}"))),
-            }
-            is_canceling.set(false);
-        });
+                is_canceling.set(false);
+            });
+        }
     };
 
     let pay = {
@@ -402,6 +462,10 @@ fn ObligationRow(
                 error.set(Some("Cadastre uma conta de ativo (dinheiro) primeiro.".to_string()));
                 return;
             };
+            let Ok(paid_on_parsed) = NaiveDate::parse_from_str(&paid_on(), "%Y-%m-%d") else {
+                error.set(Some("Data inválida.".to_string()));
+                return;
+            };
             is_paying.set(true);
             error.set(None);
             spawn(async move {
@@ -409,7 +473,7 @@ fn ObligationRow(
                     .client()
                     .create_payment(&PaymentCreateRequest {
                         description: format!("Pagamento: {obligation_name}"),
-                        paid_on: Local::now().date_naive(),
+                        paid_on: paid_on_parsed,
                         source_account_id: source_id,
                         allocations: vec![AllocationRequest {
                             target_type: PaymentTargetType::Obligation,
@@ -448,6 +512,13 @@ fn ObligationRow(
                         option { value: "{account.id}", "{account.name}" }
                     }
                 }
+                label { class: "visually-hidden", r#for: "pay-obligation-date-{obligation.id}", "Data do pagamento" }
+                input {
+                    id: "pay-obligation-date-{obligation.id}",
+                    r#type: "date",
+                    value: "{paid_on}",
+                    oninput: move |event| paid_on.set(event.value()),
+                }
                 button {
                     class: "link",
                     disabled: is_paying(),
@@ -462,11 +533,26 @@ fn ObligationRow(
                 }
             } else if confirming_cancel() {
                 span { class: "hint", "Cancelar \"{obligation.name}\" (R$ {format_brl(obligation.amount)})?" }
-                button {
-                    class: "link error",
-                    disabled: is_canceling(),
-                    onclick: cancel,
-                    if is_canceling() { "Cancelando..." } else { "Confirmar" },
+                if obligation.recurring_rule_id.is_some() {
+                    button {
+                        class: "link error",
+                        disabled: is_canceling(),
+                        onclick: { let mut cancel = cancel.clone(); move |_| cancel(false) },
+                        if is_canceling() { "Cancelando..." } else { "Só esta" },
+                    }
+                    button {
+                        class: "link error",
+                        disabled: is_canceling(),
+                        onclick: { let mut cancel = cancel.clone(); move |_| cancel(true) },
+                        if is_canceling() { "Cancelando..." } else { "Esta e as próximas" },
+                    }
+                } else {
+                    button {
+                        class: "link error",
+                        disabled: is_canceling(),
+                        onclick: move |_| cancel(false),
+                        if is_canceling() { "Cancelando..." } else { "Confirmar" },
+                    }
                 }
                 button {
                     class: "link",
@@ -703,6 +789,11 @@ fn DebtCardInner(
     accounts: Vec<AccountResponse>,
     on_changed: EventHandler<()>,
 ) -> Element {
+    let api = use_context::<ApiState>();
+    let mut confirming_cancel = use_signal(|| false);
+    let mut is_canceling = use_signal(|| false);
+    let mut cancel_error = use_signal(|| None::<String>);
+
     let total = installments.len();
     let paid = installments.iter().filter(|i| i.status == InstallmentStatus::Paid).count();
     let outstanding: Decimal = installments
@@ -713,6 +804,35 @@ fn DebtCardInner(
     let progress = if total > 0 { (paid * 100 / total) as i64 } else { 0 };
 
     let next_pending = installments.iter().find(|i| i.status == InstallmentStatus::Pending).cloned();
+
+    // BL-04: uma dívida cadastrada com o valor errado não tinha conserto —
+    // só é oferecido cancelamento enquanto nenhuma parcela foi paga; o
+    // backend recusa de qualquer forma (ver DebtService.cancel), isto é
+    // só para não mostrar uma opção que vai falhar.
+    let can_cancel = debt.status != app_core::types::DebtStatus::Canceled && paid == 0;
+
+    let cancel_debt = {
+        let api = api.clone();
+        let debt_id = debt.id;
+        move |_| {
+            if is_canceling() {
+                return;
+            }
+            let api = api.clone();
+            spawn(async move {
+                is_canceling.set(true);
+                cancel_error.set(None);
+                match api.client().cancel_debt(debt_id).await {
+                    Ok(_) => {
+                        confirming_cancel.set(false);
+                        on_changed.call(());
+                    }
+                    Err(err) => cancel_error.set(Some(format!("Não foi possível cancelar: {err}"))),
+                }
+                is_canceling.set(false);
+            });
+        }
+    };
 
     rsx! {
         div { class: "card goal-card",
@@ -737,6 +857,28 @@ fn DebtCardInner(
                     on_changed,
                 }
             }
+            if can_cancel {
+                if confirming_cancel() {
+                    span { class: "hint", "Cancelar \"{debt.name}\"? " }
+                    button {
+                        class: "link error",
+                        disabled: is_canceling(),
+                        onclick: cancel_debt,
+                        if is_canceling() { "Cancelando..." } else { "Confirmar cancelamento" },
+                    }
+                    button {
+                        class: "link",
+                        disabled: is_canceling(),
+                        onclick: move |_| confirming_cancel.set(false),
+                        "Voltar",
+                    }
+                } else {
+                    button { class: "link error", onclick: move |_| confirming_cancel.set(true), "Cancelar dívida" }
+                }
+            }
+            if let Some(message) = cancel_error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
         }
     }
 }
@@ -758,6 +900,7 @@ fn DebtInstallmentPayRow(
         let cash_accounts = cash_accounts.clone();
         move || cash_accounts.first().map(|a| a.id)
     });
+    let mut paid_on = use_signal(|| Local::now().date_naive().to_string());
 
     let pay = {
         let installment_id = installment.id;
@@ -767,6 +910,10 @@ fn DebtInstallmentPayRow(
                 error.set(Some("Cadastre uma conta de ativo (dinheiro) primeiro.".to_string()));
                 return;
             };
+            let Ok(paid_on_parsed) = NaiveDate::parse_from_str(&paid_on(), "%Y-%m-%d") else {
+                error.set(Some("Data inválida.".to_string()));
+                return;
+            };
             is_paying.set(true);
             error.set(None);
             spawn(async move {
@@ -774,7 +921,7 @@ fn DebtInstallmentPayRow(
                     .client()
                     .create_payment(&PaymentCreateRequest {
                         description: "Pagamento de parcela".to_string(),
-                        paid_on: Local::now().date_naive(),
+                        paid_on: paid_on_parsed,
                         source_account_id: source_id,
                         allocations: vec![AllocationRequest {
                             target_type: PaymentTargetType::DebtInstallment,
@@ -811,6 +958,13 @@ fn DebtInstallmentPayRow(
                         option { value: "{account.id}", "{account.name}" }
                     }
                 }
+                label { class: "visually-hidden", r#for: "pay-debt-installment-date-{installment.id}", "Data do pagamento" }
+                input {
+                    id: "pay-debt-installment-date-{installment.id}",
+                    r#type: "date",
+                    value: "{paid_on}",
+                    oninput: move |event| paid_on.set(event.value()),
+                }
                 button {
                     class: "link",
                     disabled: is_paying(),
@@ -828,6 +982,209 @@ fn DebtInstallmentPayRow(
             }
             if let Some(message) = error() {
                 p { class: "error", "{message}" }
+            }
+        }
+    }
+}
+
+// BL-04: o módulo Payments só tinha listar e criar — um pagamento com o
+// valor ou o alvo errado não tinha conserto depois de confirmado. Esta
+// seção dá acesso ao estorno (PaymentService.reverse_payment) direto da
+// tela de Vencimentos e dívidas, que é onde os pagamentos são criados.
+#[component]
+fn RecentPaymentsSection(refresh_token: u32, on_changed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let payments = use_resource(move || {
+        let api = api.clone();
+        let _ = refresh_token;
+        async move { api.client().list_payments().await }
+    });
+
+    rsx! {
+        h3 { "Pagamentos recentes" }
+        {match &*payments.read() {
+            None => rsx! { p { "Carregando..." } },
+            Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
+            Some(Ok(list)) if list.is_empty() => rsx! { p { "Nenhum pagamento registrado ainda." } },
+            Some(Ok(list)) => rsx! {
+                ul { class: "upcoming-list",
+                    for payment in list.iter().take(10) {
+                        PaymentRow { key: "{payment.id}", payment: payment.clone(), on_changed }
+                    }
+                }
+            },
+        }}
+    }
+}
+
+#[component]
+fn PaymentRow(payment: PaymentResponse, on_changed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let mut confirming = use_signal(|| false);
+    let mut is_reversing = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    let reverse = {
+        let api = api.clone();
+        let payment_id = payment.id;
+        move |_| {
+            if is_reversing() {
+                return;
+            }
+            let api = api.clone();
+            spawn(async move {
+                is_reversing.set(true);
+                error.set(None);
+                match api.client().reverse_payment(payment_id).await {
+                    Ok(_) => {
+                        confirming.set(false);
+                        on_changed.call(());
+                    }
+                    Err(err) => error.set(Some(format!("Não foi possível estornar: {err}"))),
+                }
+                is_reversing.set(false);
+            });
+        }
+    };
+
+    rsx! {
+        li { class: "upcoming-item",
+            span { class: "upcoming-name",
+                "{payment.description}"
+                " · "
+                {payment.paid_on.format("%d/%m").to_string()}
+            }
+            span { class: "upcoming-amount", "R$ {format_brl(payment.total_amount)}" }
+            if payment.reversed_at.is_some() {
+                span { class: "hint", "Estornado" }
+            } else if confirming() {
+                span { class: "hint", "Estornar este pagamento? " }
+                button {
+                    class: "link error",
+                    disabled: is_reversing(),
+                    onclick: reverse,
+                    if is_reversing() { "Estornando..." } else { "Confirmar estorno" },
+                }
+                button {
+                    class: "link",
+                    disabled: is_reversing(),
+                    onclick: move |_| confirming.set(false),
+                    "Voltar",
+                }
+            } else {
+                button { class: "link error", onclick: move |_| confirming.set(true), "Estornar" }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+        }
+    }
+}
+
+// BL-05: antes não havia como ver nem encerrar uma conta recorrente —
+// cancelar uma ocorrência não afetava a regra, e o job diário continuava
+// gerando a próxima para sempre. Lista as regras ainda ativas (sem
+// end_date ou com end_date no futuro) com a opção de encerrar.
+#[component]
+fn RecurringRulesSection(refresh_token: u32, on_changed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let rules = use_resource(move || {
+        let api = api.clone();
+        let _ = refresh_token;
+        async move { api.client().list_recurring_rules().await }
+    });
+    let today = Local::now().date_naive();
+
+    rsx! {
+        {match &*rules.read() {
+            None => rsx! { p { "Carregando regras recorrentes..." } },
+            Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
+            Some(Ok(list)) => {
+                let active: Vec<RecurringRuleResponse> = list
+                    .iter()
+                    .filter(|r| r.end_date.map(|d| d >= today).unwrap_or(true))
+                    .cloned()
+                    .collect();
+                if active.is_empty() {
+                    rsx! {}
+                } else {
+                    rsx! {
+                        h3 { "Contas recorrentes ativas" }
+                        ul { class: "upcoming-list",
+                            for rule in active.iter() {
+                                RecurringRuleRow { key: "{rule.id}", rule: rule.clone(), on_changed }
+                            }
+                        }
+                    }
+                }
+            }
+        }}
+    }
+}
+
+#[component]
+fn RecurringRuleRow(rule: RecurringRuleResponse, on_changed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let mut confirming = use_signal(|| false);
+    let mut is_ending = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let mut end_date = use_signal(|| Local::now().date_naive().to_string());
+
+    let end = {
+        let rule_id = rule.id;
+        move |_| {
+            if is_ending() {
+                return;
+            }
+            let Ok(end_date_parsed) = NaiveDate::parse_from_str(&end_date(), "%Y-%m-%d") else {
+                error.set(Some("Data inválida.".to_string()));
+                return;
+            };
+            let api = api.clone();
+            spawn(async move {
+                is_ending.set(true);
+                error.set(None);
+                match api.client().end_recurring_rule(rule_id, &RecurringRuleEndRequest { end_date: end_date_parsed }).await {
+                    Ok(_) => {
+                        confirming.set(false);
+                        on_changed.call(());
+                    }
+                    Err(err) => error.set(Some(format!("Não foi possível encerrar: {err}"))),
+                }
+                is_ending.set(false);
+            });
+        }
+    };
+
+    rsx! {
+        li { class: "upcoming-item",
+            span { class: "upcoming-name", "{rule.name}" }
+            span { class: "upcoming-amount", "R$ {format_brl(rule.amount)}/mês" }
+            if confirming() {
+                label { class: "visually-hidden", r#for: "end-rule-date-{rule.id}", "Encerrar a partir de" }
+                input {
+                    id: "end-rule-date-{rule.id}",
+                    r#type: "date",
+                    value: "{end_date}",
+                    oninput: move |event| end_date.set(event.value()),
+                }
+                button {
+                    class: "link error",
+                    disabled: is_ending(),
+                    onclick: end,
+                    if is_ending() { "Encerrando..." } else { "Confirmar" },
+                }
+                button {
+                    class: "link",
+                    disabled: is_ending(),
+                    onclick: move |_| confirming.set(false),
+                    "Voltar",
+                }
+            } else {
+                button { class: "link error", onclick: move |_| confirming.set(true), "Encerrar" }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }

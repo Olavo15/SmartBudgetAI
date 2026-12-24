@@ -16,6 +16,7 @@ from app.modules.knowledge import models as knowledge_models  # noqa: F401
 from app.modules.memory import models as memory_models  # noqa: F401
 from app.modules.notifications import models as notifications_models  # noqa: F401
 from app.modules.obligations import models as obligations_models  # noqa: F401
+from app.modules.ops import models as ops_models  # noqa: F401
 from app.modules.payments import models as payments_models  # noqa: F401
 from app.modules.planning import models as planning_models  # noqa: F401
 from app.modules.smartai import models as smartai_models  # noqa: F401

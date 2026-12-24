@@ -11,6 +11,14 @@ pub struct RegisterRequest {
     pub terms_version: String,
 }
 
+// BL-07: quem aceitou uma versão antiga dos Termos (User.terms_version
+// divergente de CURRENT_TERMS_VERSION) precisa aceitar a vigente — ver
+// ReacceptTermsPage.
+#[derive(Debug, Clone, Serialize)]
+pub struct AcceptTermsRequest {
+    pub terms_version: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UpdateProfileRequest {
     pub name: String,
@@ -372,6 +380,8 @@ pub struct MonthSummaryResponse {
     pub available: Decimal,
     pub percent_used: Decimal,
     pub categories: Vec<CategoryBudgetResponse>,
+    // BL-06: despesas do mês sem categoria — ver backend/app/modules/planning/schemas.py.
+    pub uncategorized_spent: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -446,6 +456,8 @@ pub enum DebtStatus {
 pub enum InstallmentStatus {
     Pending,
     Paid,
+    // BL-04: liberado ao cancelar uma dívida sem parcelas pagas.
+    Canceled,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -511,6 +523,8 @@ pub struct ObligationCreateRequest {
     pub expense_account_id: Uuid,
     pub liability_account_id: Uuid,
     pub currency: String,
+    // BL-06: sem isto, uma obrigação nunca contava no orçamento da categoria.
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -522,6 +536,7 @@ pub struct ObligationResponse {
     pub status: ObligationStatus,
     pub recurring_rule_id: Option<Uuid>,
     pub liability_account_id: Uuid,
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -533,6 +548,8 @@ pub struct RecurringRuleCreateRequest {
     pub expense_account_id: Uuid,
     pub liability_account_id: Uuid,
     pub end_date: Option<NaiveDate>,
+    // BL-06: sem isto, uma conta recorrente nunca contava no orçamento da categoria.
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -545,12 +562,21 @@ pub struct RecurringRuleResponse {
     pub end_date: Option<NaiveDate>,
     pub expense_account_id: Uuid,
     pub liability_account_id: Uuid,
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GenerateOccurrencesRequest {
     pub up_to: NaiveDate,
     pub currency: String,
+}
+
+// BL-05: encerra uma conta recorrente — grava `end_date` e cancela as
+// ocorrências futuras já geradas antes do corte (ver
+// ObligationService.end_rule).
+#[derive(Debug, Clone, Serialize)]
+pub struct RecurringRuleEndRequest {
+    pub end_date: NaiveDate,
 }
 
 // --- Cards ---
@@ -608,6 +634,8 @@ pub struct CardPurchaseCreateRequest {
     pub expense_account_id: Uuid,
     pub installments_count: i32,
     pub currency: String,
+    // BL-06: sem isto, uma compra de cartão nunca contava no orçamento da categoria.
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -617,6 +645,7 @@ pub struct CardPurchaseResponse {
     pub purchase_date: NaiveDate,
     pub total_amount: Decimal,
     pub is_reversed: bool,
+    pub category_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -691,6 +720,7 @@ pub struct PaymentResponse {
     pub source_account_id: Uuid,
     pub total_amount: Decimal,
     pub allocations: Vec<AllocationResponse>,
+    pub reversed_at: Option<DateTime<Utc>>,
 }
 
 // --- Reports ---

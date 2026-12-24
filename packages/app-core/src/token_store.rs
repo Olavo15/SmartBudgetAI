@@ -34,7 +34,7 @@ mod imp {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod imp {
     use std::fs;
     use std::path::PathBuf;
@@ -67,6 +67,80 @@ mod imp {
 
     #[cfg(not(unix))]
     fn restrict_permissions(_path: &std::path::Path) {}
+
+    pub fn load() -> Option<String> {
+        let path = session_path()?;
+        let contents = fs::read_to_string(path).ok()?;
+        let trimmed = contents.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+
+    pub fn clear() {
+        if let Some(path) = session_path() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+// BL-08: `dirs::data_dir()` (usado pelo módulo acima) lê só a variável de
+// ambiente `HOME` no Android (o fallback via `getpwuid` é explicitamente
+// desativado para este alvo pela própria crate `dirs-sys`) — e um processo
+// Android normal não tem `HOME` definida. `session_path()` sempre
+// retornava `None`, `save`/`load` falhavam em silêncio (sem painc, sem
+// erro visível) e "Lembrar de mim" nunca persistia nada: a pessoa fazia
+// login a cada abertura do app. Usa o diretório privado do próprio app
+// (`Context.getFilesDir()`, via JNI) em vez de um diretório de usuário
+// genérico que não existe neste SO — já isolado de outros apps pelo
+// sandbox por UID do Android, a mesma garantia de confidencialidade que o
+// `chmod 600` dá nas outras plataformas.
+#[cfg(target_os = "android")]
+mod imp {
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn session_path() -> Option<PathBuf> {
+        let mut dir = app_files_dir()?;
+        dir.push("smartbudget-ai");
+        fs::create_dir_all(&dir).ok()?;
+        dir.push("session_token");
+        Some(dir)
+    }
+
+    /// Caminho de `Context.getFilesDir()` da Activity atual — diretório
+    /// interno privado do app (não visível a outros apps, não precisa de
+    /// nenhuma permissão de armazenamento). `ndk_context`/`jni` só
+    /// funcionam aqui porque a runtime do Dioxus mobile já inicializou o
+    /// contexto Android antes de qualquer tela carregar.
+    fn app_files_dir() -> Option<PathBuf> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let context = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+
+        let files_dir = env
+            .call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let path_jstring = env
+            .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let path_jstring = jni::objects::JString::from(path_jstring);
+        let path: String = env.get_string(&path_jstring).ok()?.into();
+        Some(PathBuf::from(path))
+    }
+
+    pub fn save(token: &str) {
+        if let Some(path) = session_path() {
+            let _ = fs::write(&path, token);
+        }
+    }
 
     pub fn load() -> Option<String> {
         let path = session_path()?;

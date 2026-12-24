@@ -10,6 +10,8 @@ from app.modules.accounts.service import LedgerService
 from app.modules.cards.domain import InvoiceStatus
 from app.modules.cards.service import CardService
 from app.modules.identity.service import IdentityService
+from app.modules.payments.domain import PaymentTargetType
+from app.modules.payments.service import AllocationInput, PaymentService
 from app.modules.transactions.domain import TransactionKind
 from app.modules.transactions.service import TransactionService
 
@@ -343,7 +345,9 @@ async def test_purchase_after_paying_invoice_reopens_it(db_session: AsyncSession
     parcela ficava pendente dentro de uma fatura que nenhuma tela trata
     como "atual", e pagar de novo respondia "Fatura já paga."."""
     user, ledger, liability, expense = await _setup(db_session, "card-p@example.com")
+    cash = await ledger.create_account(user.id, "Carteira", AccountType.ASSET)
     cards = CardService(db_session)
+    payments = PaymentService(db_session)
 
     card = await cards.create_card(
         user.id, "Nubank", Decimal("1000.00"), closing_day=10, due_day=18, liability_account_id=liability.id
@@ -354,7 +358,13 @@ async def test_purchase_after_paying_invoice_reopens_it(db_session: AsyncSession
     overview = await cards.get_card_overview(user.id, card.id)
     invoice_id = overview.current_invoice.id
 
-    await cards.mark_invoice_paid(user.id, invoice_id)
+    # BL-04: mark_invoice_paid agora exige o id de um Payment real (ver
+    # CardInstallment.paid_by_payment_id) — passa pelo fluxo de verdade em
+    # vez de chamar o método do módulo direto com um id inventado.
+    await payments.register_payment(
+        user.id, "Pagamento de fatura", date(2026, 11, 10), cash.id,
+        [AllocationInput(target_type=PaymentTargetType.INVOICE, target_id=invoice_id, amount=Decimal("100.00"))],
+    )
     paid_invoice = await cards.get_invoice(user.id, invoice_id)
     assert paid_invoice.status == InvoiceStatus.PAID
 
@@ -368,7 +378,10 @@ async def test_purchase_after_paying_invoice_reopens_it(db_session: AsyncSession
     assert await cards.invoice_outstanding_amount(user.id, invoice_id) == Decimal("70.00")
 
     # Pagar de novo deve funcionar — não pode recusar com "Fatura já paga.".
-    await cards.mark_invoice_paid(user.id, invoice_id)
+    await payments.register_payment(
+        user.id, "Pagamento de fatura", date(2026, 11, 20), cash.id,
+        [AllocationInput(target_type=PaymentTargetType.INVOICE, target_id=invoice_id, amount=Decimal("70.00"))],
+    )
     final_invoice = await cards.get_invoice(user.id, invoice_id)
     assert final_invoice.status == InvoiceStatus.PAID
     _ = first_purchase

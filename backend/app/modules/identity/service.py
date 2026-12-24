@@ -116,8 +116,11 @@ _ACCOUNT_DELETION_ORDER: tuple[str, ...] = (
     "credit_cards",
     "recurring_rules",
     "transactions",
-    "categories",
+    # BL-06: journal_entries.category_id (e card_purchases/obligations/
+    # recurring_rules.category_id, todos já apagados acima) referenciam
+    # categories — precisa sair ANTES de categories, não depois.
     "journal_entries",
+    "categories",
     "accounts",
 )
 
@@ -500,6 +503,16 @@ class IdentityService:
         """U14: antes não havia nenhum jeito de trocar o nome estando
         logado — só no formulário de cadastro, uma única vez."""
         user.name = name
+        await self._db.flush()
+        return user
+
+    async def accept_terms(self, user: User, terms_version: str) -> User:
+        """BL-07: registra o aceite de uma versão NOVA dos Termos — chamado
+        quando `user.terms_version` diverge de `CURRENT_TERMS_VERSION` (ver
+        AcceptTermsRequest, que já recusa qualquer valor que não seja a
+        versão vigente)."""
+        user.terms_version = terms_version
+        user.terms_accepted_at = utcnow()
         await self._db.flush()
         return user
 

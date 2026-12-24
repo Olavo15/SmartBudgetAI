@@ -150,6 +150,7 @@ class LedgerService:
         description: str,
         occurred_on: date,
         lines: list[PostedLine],
+        category_id: uuid.UUID | None = None,
     ) -> JournalEntry:
         domain_lines: list[LineInput] = []
         for line in lines:
@@ -179,7 +180,9 @@ class LedgerService:
         except (InvalidLineError, UnbalancedEntryError) as exc:
             raise ValidationAppError(str(exc)) from exc
 
-        entry = JournalEntry(user_id=user_id, description=description, occurred_on=occurred_on)
+        entry = JournalEntry(
+            user_id=user_id, description=description, occurred_on=occurred_on, category_id=category_id
+        )
         entry.lines = [
             JournalLine(account_id=line.account_id, user_id=user_id, amount=line.amount, currency=line.currency)
             for line in lines
@@ -225,6 +228,11 @@ class LedgerService:
             description=f"Estorno: {original.description}",
             occurred_on=original.occurred_on,
             reverses_entry_id=original.id,
+            # BL-06: copia a categoria do lançamento original — sem isto, o
+            # estorno (sinal invertido, mas SEM categoria) engrossava o
+            # total "Sem categoria" em vez de simplesmente anular o gasto
+            # categorizado original.
+            category_id=original.category_id,
         )
         reversal.lines = [
             JournalLine(account_id=line.account_id, user_id=user_id, amount=-line.amount, currency=line.currency)
@@ -300,6 +308,25 @@ class LedgerService:
         já convertida para um valor positivo normal — um estorno dentro do
         período se anula corretamente, em vez de somar em dobro."""
         return await self._journal.sum_signed_amount_by_account_type(user_id, account_type, start, end)
+
+    async def sum_income_or_expense_by_category(
+        self, user_id: uuid.UUID, account_type: AccountType, start: date, end: date
+    ) -> dict[uuid.UUID | None, Decimal]:
+        """BL-06: mesma soma de `sum_income_or_expense`, mas agregada por
+        categoria direto do razão (`JournalEntry.category_id`) — ao
+        contrário de somar a partir da tabela `transactions` (que nunca vê
+        compra de cartão, obrigação ou regra recorrente), inclui qualquer
+        lançamento categorizado, não só os criados manualmente. A chave
+        `None` agrupa o gasto SEM categoria (ver CategorySpend "Sem
+        categoria")."""
+        return await self._journal.sum_signed_amount_by_category(user_id, account_type, start, end)
+
+    async def sum_income_or_expense_by_month_and_category(
+        self, user_id: uuid.UUID, account_type: AccountType, start: date, end: date
+    ) -> dict[tuple[date, uuid.UUID | None], Decimal]:
+        """BL-06: mesma agregação de `sum_income_or_expense_by_category`,
+        mas por (mês, categoria) — usado por BehaviorService.category_habits."""
+        return await self._journal.sum_signed_amount_by_month_and_category(user_id, account_type, start, end)
 
     async def get_entry(self, user_id: uuid.UUID, entry_id: uuid.UUID) -> JournalEntry:
         entry = await self._journal.get_entry(entry_id)

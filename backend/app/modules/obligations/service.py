@@ -9,6 +9,7 @@ from app.modules.accounts.service import LedgerService, PostedLine
 from app.modules.obligations.domain import ObligationStatus, RecurrenceFrequency, generate_due_dates
 from app.modules.obligations.models import Obligation, RecurringRule
 from app.modules.obligations.repository import ObligationRepository, RecurringRuleRepository
+from app.modules.transactions.repository import CategoryRepository
 
 
 class ObligationService:
@@ -17,6 +18,18 @@ class ObligationService:
         self._rules = RecurringRuleRepository(session)
         self._obligations = ObligationRepository(session)
         self._ledger = LedgerService(session)
+        self._categories = CategoryRepository(session)
+
+    async def _assert_owned_category(self, user_id: uuid.UUID, category_id: uuid.UUID | None) -> None:
+        # BL-06: sem categoria, obrigação e regra recorrente nunca contavam
+        # no orçamento da categoria (ver TransactionService.monthly_amount).
+        if category_id is None:
+            return
+        category = await self._categories.get_by_id(category_id)
+        if category is None:
+            raise NotFoundError("Categoria não encontrada.")
+        if category.user_id != user_id:
+            raise ForbiddenError("Categoria não pertence ao usuário.")
 
     async def create_rule(
         self,
@@ -28,6 +41,8 @@ class ObligationService:
         expense_account_id: uuid.UUID,
         liability_account_id: uuid.UUID,
         end_date: date | None = None,
+        currency: str = "BRL",
+        category_id: uuid.UUID | None = None,
     ) -> RecurringRule:
         # A1: ao contrário de create_obligation (que valida as duas contas
         # na hora, via _post_accrual -> LedgerService.post_entry), uma regra
@@ -37,6 +52,7 @@ class ObligationService:
         # problema (ou nem isso) quando a primeira ocorrência fosse gerada.
         await self._ledger.get_account(user_id, expense_account_id)
         await self._ledger.get_account(user_id, liability_account_id)
+        await self._assert_owned_category(user_id, category_id)
 
         rule = RecurringRule(
             user_id=user_id,
@@ -47,9 +63,18 @@ class ObligationService:
             end_date=end_date,
             expense_account_id=expense_account_id,
             liability_account_id=liability_account_id,
+            category_id=category_id,
         )
         self._rules.add(rule)
         await self._db.flush()
+
+        # BL-05: gera a primeira ocorrência na MESMA transação — antes, a
+        # tela fazia duas chamadas HTTP separadas (criar regra, depois
+        # gerar ocorrências). Se a segunda falhasse (ex.: queda de rede),
+        # a pessoa via a regra sem nenhuma conta visível, tentava de novo
+        # e acabava com duas regras idênticas rodando para sempre (o job
+        # diário nunca para de gerar ocorrências de uma regra).
+        await self.generate_occurrences(user_id, rule.id, start_date, currency)
         return rule
 
     async def _post_accrual(
@@ -61,6 +86,7 @@ class ObligationService:
         expense_account_id: uuid.UUID,
         liability_account_id: uuid.UUID,
         currency: str,
+        category_id: uuid.UUID | None = None,
     ) -> uuid.UUID:
         # Obrigação reconhece despesa e passivo no momento em que é assumida;
         # o pagamento (módulo Payments) reduz caixa e passivo sem duplicar a despesa.
@@ -72,6 +98,7 @@ class ObligationService:
                 PostedLine(expense_account_id, amount, currency),
                 PostedLine(liability_account_id, -amount, currency),
             ],
+            category_id=category_id,
         )
         return entry.id
 
@@ -84,9 +111,11 @@ class ObligationService:
         expense_account_id: uuid.UUID,
         liability_account_id: uuid.UUID,
         currency: str = "BRL",
+        category_id: uuid.UUID | None = None,
     ) -> Obligation:
+        await self._assert_owned_category(user_id, category_id)
         journal_entry_id = await self._post_accrual(
-            user_id, name, amount, due_date, expense_account_id, liability_account_id, currency
+            user_id, name, amount, due_date, expense_account_id, liability_account_id, currency, category_id
         )
         obligation = Obligation(
             user_id=user_id,
@@ -96,6 +125,7 @@ class ObligationService:
             expense_account_id=expense_account_id,
             liability_account_id=liability_account_id,
             journal_entry_id=journal_entry_id,
+            category_id=category_id,
         )
         self._obligations.add(obligation)
         await self._db.flush()
@@ -125,6 +155,7 @@ class ObligationService:
                 rule.expense_account_id,
                 rule.liability_account_id,
                 currency,
+                rule.category_id,
             )
             obligation = Obligation(
                 user_id=user_id,
@@ -135,6 +166,7 @@ class ObligationService:
                 expense_account_id=rule.expense_account_id,
                 liability_account_id=rule.liability_account_id,
                 journal_entry_id=journal_entry_id,
+                category_id=rule.category_id,
             )
             self._obligations.add(obligation)
             created.append(obligation)
@@ -198,3 +230,68 @@ class ObligationService:
         obligation.status = ObligationStatus.CANCELED
         await self._db.flush()
         return obligation
+
+    async def revert_to_pending(self, user_id: uuid.UUID, obligation_id: uuid.UUID) -> Obligation:
+        """Chamado por PaymentService.reverse_payment ao desfazer um
+        pagamento. Não exposto como rota própria."""
+        obligation = await self.get_obligation_for_update(user_id, obligation_id)
+        if obligation.status != ObligationStatus.PAID:
+            raise ValidationAppError("Só é possível reverter uma obrigação paga.")
+        obligation.status = ObligationStatus.PENDING
+        await self._db.flush()
+        return obligation
+
+    async def list_rules(self, user_id: uuid.UUID) -> list[RecurringRule]:
+        return await self._rules.list_for_user(user_id)
+
+    async def get_rule(self, user_id: uuid.UUID, rule_id: uuid.UUID) -> RecurringRule:
+        rule = await self._rules.get_by_id(rule_id)
+        if rule is None:
+            raise NotFoundError("Regra recorrente não encontrada.")
+        if rule.user_id != user_id:
+            raise ForbiddenError("Regra recorrente não pertence ao usuário.")
+        return rule
+
+    async def get_rule_for_update(self, user_id: uuid.UUID, rule_id: uuid.UUID) -> RecurringRule:
+        """Mesma checagem de `get_rule`, mas travando a linha (A2) — usado
+        por `update_rule`/`end_rule`."""
+        rule = await self._rules.get_by_id_for_update(rule_id)
+        if rule is None:
+            raise NotFoundError("Regra recorrente não encontrada.")
+        if rule.user_id != user_id:
+            raise ForbiddenError("Regra recorrente não pertence ao usuário.")
+        return rule
+
+    async def update_rule(
+        self,
+        user_id: uuid.UUID,
+        rule_id: uuid.UUID,
+        name: str | None = None,
+        amount: Decimal | None = None,
+        end_date: date | None = None,
+    ) -> RecurringRule:
+        rule = await self.get_rule_for_update(user_id, rule_id)
+        if name is not None:
+            rule.name = name
+        if amount is not None:
+            rule.amount = amount
+        if end_date is not None:
+            rule.end_date = end_date
+        await self._db.flush()
+        return rule
+
+    async def end_rule(self, user_id: uuid.UUID, rule_id: uuid.UUID, end_date: date) -> RecurringRule:
+        """BL-05: antes, não havia como encerrar uma conta recorrente —
+        cancelar uma ocorrência não afetava a regra, e o job diário
+        (generate_due_occurrences_for_user) continuava gerando a próxima
+        para sempre. Grava `end_date` (a regra para de gerar ocorrências
+        depois dela — ver generate_due_dates) e cancela as ocorrências
+        futuras que já tinham sido geradas antes deste corte."""
+        rule = await self.get_rule_for_update(user_id, rule_id)
+        rule.end_date = end_date
+        await self._db.flush()
+
+        for occurrence in await self._obligations.list_for_rule(rule.id):
+            if occurrence.due_date > end_date and occurrence.status == ObligationStatus.PENDING:
+                await self.cancel(user_id, occurrence.id)
+        return rule

@@ -1,13 +1,71 @@
-# A11: compose de produção — sem `--reload` (que recarrega a cada
+# A11/BL-02: compose de produção — sem `--reload` (que recarrega a cada
 # alteração de arquivo, incluindo as da própria imagem) nem o bind mount
 # de `./backend:/app` (que sobrescreve o código da imagem já construída
 # pelo do host, derrotando o propósito de built-time imutável de uma
 # imagem de produção). Uso: `docker compose -f docker-compose.yml
 # -f docker-compose.prod.yml up -d`.
+#
+# BL-02: o compose base (docker-compose.yml) só repassa DATABASE_URL e
+# REDIS_URL para api/scheduler — sem os segredos abaixo, validate_secrets_
+# configured/validate_cors_configured/validate_email_provider_configured
+# abortam o startup (o comportamento correto, mas então a API nunca sobe).
+# `:?` falha o `docker compose up` cedo, com mensagem clara, em vez de
+# subir o contêiner para ele morrer sozinho sem explicação.
+x-prod-env: &prod-env
+  ENVIRONMENT: production
+  SECRET_KEY: "${SECRET_KEY:?defina SECRET_KEY no .env da raiz do projeto}"
+  RLS_APP_PASSWORD: "${RLS_APP_PASSWORD:?defina RLS_APP_PASSWORD no .env da raiz do projeto}"
+  MFA_ENCRYPTION_KEYS: "${MFA_ENCRYPTION_KEYS:?defina MFA_ENCRYPTION_KEYS em JSON no .env da raiz do projeto, ex. [chave-gerada-com-Fernet.generate_key]}"
+  CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:?defina CORS_ALLOW_ORIGINS em JSON no .env da raiz do projeto, ex. [https://app.exemplo.com]}"
+  SMTP_HOST: "${SMTP_HOST:?defina SMTP_HOST no .env da raiz do projeto}"
+  SMTP_USERNAME: "${SMTP_USERNAME:?defina SMTP_USERNAME no .env da raiz do projeto}"
+  SMTP_PASSWORD: "${SMTP_PASSWORD:?defina SMTP_PASSWORD no .env da raiz do projeto}"
+  SMTP_FROM_ADDRESS: "${SMTP_FROM_ADDRESS:?defina SMTP_FROM_ADDRESS no .env da raiz do projeto}"
+  # BL-02: força quem sobe em produção a apontar para um Ollama de verdade
+  # — o default de app/core/config.py (127.0.0.1:11434) aponta para dentro
+  # do próprio contêiner da API, onde não existe nenhum servidor Ollama.
+  OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:?defina OLLAMA_BASE_URL apontando para um servidor Ollama real no .env da raiz do projeto}"
+
 services:
+  # BL-02: nada no compose original aplicava as migrações — o serviço
+  # `api` subia contra um banco sem nenhuma tabela. Roda uma vez, antes da
+  # API e do agendador, e termina (sem `restart:`).
+  migrate:
+    build:
+      context: ./backend
+    command: alembic upgrade head
+    environment:
+      <<: *prod-env
+      DATABASE_URL: "postgresql+asyncpg://smartbudget:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz do projeto}@postgres:5432/smartbudget"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     environment:
-      ENVIRONMENT: production
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?defina FORWARDED_ALLOW_IPS (IP/host do proxy reverso de verdade) no .env da raiz do projeto}
+      <<: *prod-env
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:?defina FORWARDED_ALLOW_IPS, IP/host do proxy reverso de verdade, no .env da raiz do projeto}"
     volumes: !reset []
     command: []
+    # BL-02: sem isto, um crash da API (ex.: erro não tratado que derruba
+    # o processo) deixava o contêiner parado até alguém notar e subir de
+    # novo manualmente.
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # D6/BL-02: mesma correção do `api` — sem `restart:`, um crash do worker
+  # de agendador (jobs diários/mensais) ficava parado até alguém notar; e
+  # sem depender de `migrate`, podia tentar rodar contra um banco ainda
+  # sem as tabelas que os jobs leem/escrevem.
+  scheduler:
+    environment:
+      <<: *prod-env
+    volumes: !reset []
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully

@@ -1,8 +1,9 @@
 use app_core::types::{
     AccountResponse, AllocationRequest, CardCreateRequest, CardInstallmentResponse, CardOverviewResponse,
-    CardPurchaseCreateRequest, CardResponse, CardUpdateRequest, PaymentCreateRequest, PaymentTargetType,
+    CardPurchaseCreateRequest, CardResponse, CardUpdateRequest, CategoryKind, CategoryResponse,
+    PaymentCreateRequest, PaymentTargetType,
 };
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use dioxus::prelude::*;
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -351,7 +352,7 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
         let current_invoice = overview.current_invoice.clone();
         let outstanding = overview.current_invoice_outstanding;
         let liability_account_id = card.liability_account_id;
-        move |source_account_id: Uuid| {
+        move |(source_account_id, paid_on): (Uuid, NaiveDate)| {
             let api = api.clone();
             let Some(invoice) = current_invoice.clone() else { return };
             if is_paying() {
@@ -365,7 +366,7 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
                     .client()
                     .create_payment(&PaymentCreateRequest {
                         description: "Pagamento de fatura".to_string(),
-                        paid_on: Local::now().date_naive(),
+                        paid_on,
                         source_account_id,
                         allocations: vec![AllocationRequest {
                             target_type: PaymentTargetType::Invoice,
@@ -469,6 +470,7 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
                 key: "{invoice.id}-{refresh_token}",
                 invoice_id: invoice.id,
                 title: "Compras na fatura atual".to_string(),
+                on_reversed: move |_| on_changed.call(()),
             }
             PayInvoiceForm { on_pay: pay_invoice, pending: is_paying() }
         }
@@ -575,13 +577,16 @@ fn CardEditForm(card: CardResponse, on_saved: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn PayInvoiceForm(on_pay: EventHandler<Uuid>, pending: bool) -> Element {
+fn PayInvoiceForm(on_pay: EventHandler<(Uuid, NaiveDate)>, pending: bool) -> Element {
     let api = use_context::<ApiState>();
     let accounts = use_resource(move || {
         let api = api.clone();
         async move { api.client().list_accounts().await }
     });
     let mut source_account = use_signal(|| None::<Uuid>);
+    // BL-04: a data do pagamento ficava sempre fixa em hoje — quem registra
+    // na segunda o que pagou na sexta gravava a data errada, sem volta.
+    let mut paid_on = use_signal(|| Local::now().date_naive().to_string());
 
     rsx! {
         {match &*accounts.read() {
@@ -612,13 +617,20 @@ fn PayInvoiceForm(on_pay: EventHandler<Uuid>, pending: bool) -> Element {
                                 option { value: "{account.id}", "{account.name}" }
                             }
                         }
+                        label { r#for: "pay-invoice-date", class: "visually-hidden", "Data do pagamento" }
+                        input {
+                            id: "pay-invoice-date",
+                            r#type: "date",
+                            value: "{paid_on}",
+                            oninput: move |event| paid_on.set(event.value()),
+                        }
                         button {
                             class: "btn-accent",
                             disabled: pending,
                             onclick: move |_| {
-                                if let Some(account_id) = source_account() {
-                                    on_pay.call(account_id);
-                                }
+                                let Some(account_id) = source_account() else { return };
+                                let Ok(date) = NaiveDate::parse_from_str(&paid_on(), "%Y-%m-%d") else { return };
+                                on_pay.call((account_id, date));
                             },
                             if pending { "Pagando..." } else { "Pagar fatura" },
                         }
@@ -637,10 +649,12 @@ fn PayInvoiceForm(on_pay: EventHandler<Uuid>, pending: bool) -> Element {
 }
 
 #[component]
-fn InvoiceInstallmentsList(invoice_id: Uuid, title: String) -> Element {
+fn InvoiceInstallmentsList(invoice_id: Uuid, title: String, on_reversed: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
+    let mut local_refresh = use_signal(|| 0u32);
     let installments = use_resource(move || {
         let api = api.clone();
+        let _ = local_refresh();
         async move { api.client().list_invoice_installments(invoice_id).await }
     });
 
@@ -654,7 +668,14 @@ fn InvoiceInstallmentsList(invoice_id: Uuid, title: String) -> Element {
                 Some(Ok(list)) => rsx! {
                     ul { class: "upcoming-list",
                         for item in list.iter() {
-                            InstallmentRow { item: item.clone() }
+                            InstallmentRow {
+                                key: "{item.id}",
+                                item: item.clone(),
+                                on_reversed: move |_| {
+                                    local_refresh.set(local_refresh() + 1);
+                                    on_reversed.call(());
+                                },
+                            }
                         }
                     }
                 },
@@ -664,7 +685,44 @@ fn InvoiceInstallmentsList(invoice_id: Uuid, title: String) -> Element {
 }
 
 #[component]
-fn InstallmentRow(item: CardInstallmentResponse) -> Element {
+fn InstallmentRow(item: CardInstallmentResponse, on_reversed: EventHandler<()>) -> Element {
+    let api = use_context::<ApiState>();
+    let mut confirming = use_signal(|| false);
+    let mut is_reversing = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    // BL-04: digitar o valor errado numa compra não tinha conserto — o
+    // backend e o cliente já tinham `reverse_card_purchase`, mas nenhuma
+    // tela o chamava. Só faz sentido oferecer o estorno enquanto a
+    // parcela ainda está pendente: uma parcela já paga ou cancelada
+    // (compra já estornada) não aceita estorno de novo (ver
+    // CardService.reverse_purchase, que recusa se qualquer parcela já
+    // foi paga).
+    let can_reverse = item.status == app_core::types::CardInstallmentStatus::Pending;
+
+    let reverse = {
+        let api = api.clone();
+        let purchase_id = item.purchase_id;
+        move |_| {
+            if is_reversing() {
+                return;
+            }
+            let api = api.clone();
+            spawn(async move {
+                is_reversing.set(true);
+                error.set(None);
+                match api.client().reverse_card_purchase(purchase_id).await {
+                    Ok(_) => {
+                        confirming.set(false);
+                        on_reversed.call(());
+                    }
+                    Err(err) => error.set(Some(format!("Não foi possível estornar: {err}"))),
+                }
+                is_reversing.set(false);
+            });
+        }
+    };
+
     rsx! {
         li { class: "upcoming-item",
             span { class: "upcoming-name",
@@ -675,6 +733,23 @@ fn InstallmentRow(item: CardInstallmentResponse) -> Element {
                 "{item.installment_number}"
             }
             span { class: "upcoming-amount", "R$ {format_brl(item.amount)}" }
+            if can_reverse {
+                if confirming() {
+                    span { class: "hint", "Estornar esta compra? " }
+                    button {
+                        class: "error",
+                        disabled: is_reversing(),
+                        onclick: reverse,
+                        if is_reversing() { "Estornando..." } else { "Confirmar estorno" }
+                    }
+                    button { disabled: is_reversing(), onclick: move |_| confirming.set(false), "Voltar" }
+                } else {
+                    button { onclick: move |_| confirming.set(true), "Estornar" }
+                }
+            }
+        }
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -686,14 +761,23 @@ fn NewPurchaseForm(card: CardResponse, on_created: EventHandler<()>) -> Element 
         let api = api.clone();
         async move { api.client().list_accounts().await }
     });
+    let categories = use_resource(move || {
+        let api = api.clone();
+        async move { api.client().list_categories().await }
+    });
 
     rsx! {
-        {match &*accounts.read() {
-            None => rsx! { p { "Carregando contas..." } },
-            Some(Err(err)) => rsx! { p { class: "error", "Erro: {err}" } },
-            Some(Ok(list)) => rsx! {
-                NewPurchaseFormInner { card: card.clone(), accounts: list.clone(), on_created }
+        {match (&*accounts.read(), &*categories.read()) {
+            (Some(Ok(account_list)), Some(Ok(category_list))) => rsx! {
+                NewPurchaseFormInner {
+                    card: card.clone(),
+                    accounts: account_list.clone(),
+                    categories: category_list.clone(),
+                    on_created,
+                }
             },
+            (Some(Err(err)), _) | (_, Some(Err(err))) => rsx! { p { class: "error", "Erro: {err}" } },
+            _ => rsx! { p { "Carregando contas..." } },
         }}
     }
 }
@@ -702,6 +786,7 @@ fn NewPurchaseForm(card: CardResponse, on_created: EventHandler<()>) -> Element 
 fn NewPurchaseFormInner(
     card: CardResponse,
     accounts: Vec<AccountResponse>,
+    categories: Vec<CategoryResponse>,
     on_created: EventHandler<()>,
 ) -> Element {
     let api = use_context::<ApiState>();
@@ -713,6 +798,12 @@ fn NewPurchaseFormInner(
         let accounts = accounts.clone();
         move || accounts.iter().find(|a| a.kind == app_core::types::AccountType::Expense).map(|a| a.id)
     });
+    // BL-06: sem categoria, uma compra de cartão nunca contava no
+    // orçamento da categoria — "Sem categoria" (None) continua sendo uma
+    // opção válida, não um valor que falta preencher.
+    let mut category_id = use_signal(|| None::<Uuid>);
+    let expense_categories: Vec<CategoryResponse> =
+        categories.iter().filter(|c| c.kind == CategoryKind::Expense).cloned().collect();
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
 
@@ -728,6 +819,7 @@ fn NewPurchaseFormInner(
         let amount_value = total_amount();
         let purchase_date_value = purchase_date();
         let installments_value = installments_count();
+        let category_value = category_id();
         let Some(expense_id) = expense_account_id() else {
             error.set(Some("Cadastre uma conta de despesa primeiro.".to_string()));
             return;
@@ -757,6 +849,7 @@ fn NewPurchaseFormInner(
                         expense_account_id: expense_id,
                         installments_count: installments_int,
                         currency: "BRL".to_string(),
+                        category_id: category_value,
                     },
                 )
                 .await;
@@ -832,6 +925,14 @@ fn NewPurchaseFormInner(
                     onchange: move |event| expense_account_id.set(Uuid::parse_str(&event.value()).ok()),
                     for account in accounts.iter().filter(|a| a.kind == app_core::types::AccountType::Expense) {
                         option { value: "{account.id}", "{account.name}" }
+                    }
+                }
+                select {
+                    "aria-label": "Categoria",
+                    onchange: move |event| category_id.set(Uuid::parse_str(&event.value()).ok()),
+                    option { value: "", "Sem categoria" }
+                    for category in expense_categories.iter() {
+                        option { value: "{category.id}", "{category.name}" }
                     }
                 }
                 button { r#type: "submit", disabled: is_loading(), "Registrar compra" }

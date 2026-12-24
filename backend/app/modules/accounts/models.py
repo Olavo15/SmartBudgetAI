@@ -66,6 +66,18 @@ class JournalEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     reverses_entry_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("journal_entries.id"), nullable=True
     )
+    # BL-06: categoria do lançamento — fonte única para "gasto por
+    # categoria" (orçamento, hábitos, relatórios). Antes, só
+    # `transactions.category_id` existia, e compra de cartão, obrigação e
+    # regra recorrente nunca criam uma `Transaction` — o gasto real
+    # existia no razão, mas era invisível para qualquer agregação "por
+    # categoria", que lia só a tabela `transactions`. Nulo pra sempre em
+    # transferências e em lançamentos sem categoria (usuário não quis
+    # categorizar) — ver TransactionRepository/CategorySpend "Sem
+    # categoria".
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id"), nullable=True, index=True
+    )
 
     lines: Mapped[list["JournalLine"]] = relationship(
         back_populates="entry", cascade="all, delete-orphan"

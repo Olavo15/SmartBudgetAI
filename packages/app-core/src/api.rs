@@ -213,6 +213,11 @@ impl ApiClient {
         self.send(self.http.get(self.url("/auth/me/export"))).await
     }
 
+    pub async fn accept_terms(&self, terms_version: &str) -> Result<UserResponse, ApiError> {
+        let payload = AcceptTermsRequest { terms_version: terms_version.to_string() };
+        self.send(self.http.post(self.url("/auth/me/accept-terms")).json(&payload)).await
+    }
+
     pub async fn delete_my_account(&self, payload: &AccountDeletionRequest) -> Result<(), ApiError> {
         self.send_no_content(self.http.delete(self.url("/auth/me")).json(payload)).await
     }
@@ -497,6 +502,10 @@ impl ApiClient {
         self.send(self.http.get(self.url(&format!("/debts/{debt_id}/installments")))).await
     }
 
+    pub async fn cancel_debt(&self, debt_id: Uuid) -> Result<DebtResponse, ApiError> {
+        self.send(self.http.post(self.url(&format!("/debts/{debt_id}/cancel")))).await
+    }
+
     // --- Obligations ---
 
     pub async fn list_obligations(&self) -> Result<Vec<ObligationResponse>, ApiError> {
@@ -511,22 +520,37 @@ impl ApiClient {
         self.send(self.http.post(self.url(&format!("/obligations/{obligation_id}/cancel")))).await
     }
 
+    pub async fn list_recurring_rules(&self) -> Result<Vec<RecurringRuleResponse>, ApiError> {
+        self.send(self.http.get(self.url("/recurring-rules"))).await
+    }
+
     pub async fn create_recurring_rule(
         &self,
         payload: &RecurringRuleCreateRequest,
     ) -> Result<RecurringRuleResponse, ApiError> {
+        // BL-05: o backend já gera a primeira ocorrência (due_date ==
+        // start_date) na mesma chamada que cria a regra — não é mais
+        // preciso um segundo POST para `/generate` logo em seguida.
         self.send(self.http.post(self.url("/recurring-rules")).json(payload)).await
     }
 
-    /// Gera a(s) primeira(s) ocorrência(s) de uma regra recém-criada na
-    /// hora — sem isto, a primeira conta só apareceria quando o job diário
-    /// rodasse (ver backend/app/scheduler.py), até 24h depois do cadastro.
+    /// Gera ocorrências além da primeira (que create_recurring_rule já
+    /// gera) — usado para antecipar meses futuros sem esperar o job
+    /// diário (ver backend/app/scheduler.py).
     pub async fn generate_recurring_occurrences(
         &self,
         rule_id: Uuid,
         payload: &GenerateOccurrencesRequest,
     ) -> Result<Vec<ObligationResponse>, ApiError> {
         self.send(self.http.post(self.url(&format!("/recurring-rules/{rule_id}/generate"))).json(payload)).await
+    }
+
+    pub async fn end_recurring_rule(
+        &self,
+        rule_id: Uuid,
+        payload: &RecurringRuleEndRequest,
+    ) -> Result<RecurringRuleResponse, ApiError> {
+        self.send(self.http.post(self.url(&format!("/recurring-rules/{rule_id}/end"))).json(payload)).await
     }
 
     // --- Cards ---
@@ -585,6 +609,10 @@ impl ApiClient {
 
     pub async fn create_payment(&self, payload: &PaymentCreateRequest) -> Result<PaymentResponse, ApiError> {
         self.send(self.http.post(self.url("/payments")).json(payload)).await
+    }
+
+    pub async fn reverse_payment(&self, payment_id: Uuid) -> Result<PaymentResponse, ApiError> {
+        self.send(self.http.post(self.url(&format!("/payments/{payment_id}/reverse")))).await
     }
 
     // --- Reports ---

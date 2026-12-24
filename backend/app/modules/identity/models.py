@@ -10,7 +10,7 @@ from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
-    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
 
     # A19: único por `lower(email)`, não pelo valor cru — uma constraint
     # única comum (`unique=True`) em `email` não impedia "C@exemplo.com" e

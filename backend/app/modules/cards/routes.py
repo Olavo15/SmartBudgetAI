@@ -125,6 +125,7 @@ async def create_purchase(
         payload.expense_account_id,
         payload.installments_count,
         payload.currency,
+        payload.category_id,
     )
     await db.commit()
     return purchase

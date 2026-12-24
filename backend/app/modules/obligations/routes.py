@@ -14,7 +14,9 @@ from app.modules.obligations.schemas import (
     ObligationCreateRequest,
     ObligationResponse,
     RecurringRuleCreateRequest,
+    RecurringRuleEndRequest,
     RecurringRuleResponse,
+    RecurringRuleUpdateRequest,
 )
 from app.modules.obligations.service import ObligationService
 
@@ -34,6 +36,7 @@ def _to_response(obligation: Obligation, today: date) -> ObligationResponse:
         status=effective_status(obligation.status, obligation.due_date, today),
         recurring_rule_id=obligation.recurring_rule_id,
         liability_account_id=obligation.liability_account_id,
+        category_id=obligation.category_id,
     )
 
 
@@ -62,6 +65,7 @@ async def create_obligation(
         payload.expense_account_id,
         payload.liability_account_id,
         payload.currency,
+        payload.category_id,
     )
     await db.commit()
     return _to_response(obligation, date.today())
@@ -77,6 +81,14 @@ async def cancel_obligation(
     obligation = await service.cancel(current_user.id, obligation_id)
     await db.commit()
     return _to_response(obligation, date.today())
+
+
+@router.get("/recurring-rules", response_model=list[RecurringRuleResponse])
+async def list_recurring_rules(
+    current_user: User = Depends(get_current_user),
+    service: ObligationService = Depends(get_obligation_service),
+) -> list[RecurringRuleResponse]:
+    return await service.list_rules(current_user.id)
 
 
 @router.post("/recurring-rules", response_model=RecurringRuleResponse, status_code=201)
@@ -95,7 +107,35 @@ async def create_recurring_rule(
         payload.expense_account_id,
         payload.liability_account_id,
         payload.end_date,
+        payload.currency,
+        payload.category_id,
     )
+    await db.commit()
+    return rule
+
+
+@router.patch("/recurring-rules/{rule_id}", response_model=RecurringRuleResponse)
+async def update_recurring_rule(
+    rule_id: uuid.UUID,
+    payload: RecurringRuleUpdateRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: ObligationService = Depends(get_obligation_service),
+):
+    rule = await service.update_rule(current_user.id, rule_id, payload.name, payload.amount, payload.end_date)
+    await db.commit()
+    return rule
+
+
+@router.post("/recurring-rules/{rule_id}/end", response_model=RecurringRuleResponse)
+async def end_recurring_rule(
+    rule_id: uuid.UUID,
+    payload: RecurringRuleEndRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    service: ObligationService = Depends(get_obligation_service),
+):
+    rule = await service.end_rule(current_user.id, rule_id, payload.end_date)
     await db.commit()
     return rule
 

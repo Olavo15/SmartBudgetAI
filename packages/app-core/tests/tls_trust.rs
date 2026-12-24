@@ -19,7 +19,11 @@ async fn trusted_ca_client_completes_real_https_login() {
     let email = format!("rust-tls-{}@example.com", uuid::Uuid::new_v4());
     let password = "s3nha-forte-123Aa1!";
 
-    let registered = match client.register(&email, password, "Rust TLS Test", "1").await {
+    // BL-07: precisa bater com app_modules.identity.schemas.CURRENT_TERMS_VERSION
+    // no backend (e com app-ui's pages::legal::CURRENT_TERMS_VERSION) — um
+    // valor desatualizado é recusado (422) desde a validação de versão
+    // vigente dos Termos de Uso.
+    let registered = match client.register(&email, password, "Rust TLS Test", "2").await {
         Ok(user) => user,
         Err(err) => panic!("registro falhou (backend HTTPS rodando em {BASE_URL}?): {err}"),
     };

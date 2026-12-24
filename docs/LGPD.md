@@ -68,11 +68,11 @@ Política proposta (a validar):
 
 ## 7. O que falta para isto deixar de ser rascunho
 
-1. **Revisão por advogado especializado em LGPD** de todo este documento — prioridade máxima, nada abaixo substitui isso.
-2. **Termos de Uso e Política de Privacidade** formais e versionados, com `terms_version`/`terms_accepted_at` gravados no cadastro.
+1. **Revisão por advogado especializado em LGPD** de todo este documento e do texto de Termos de Uso/Política de Privacidade — prioridade máxima, nada abaixo substitui isso.
+2. ~~Termos de Uso e Política de Privacidade~~ — texto publicado em `packages/app-ui/src/pages/legal.rs` (versão `CURRENT_TERMS_VERSION`, validada pelo servidor em `app.modules.identity.schemas`), com `terms_version`/`terms_accepted_at` gravados no cadastro e reaceite exigido quando a versão muda; falta a validação jurídica do conteúdo (item 1).
 3. ~~Endpoint de exclusão de conta~~ — feito (`DELETE /auth/me`); falta só a validação jurídica do texto de confirmação.
 4. ~~Endpoint de exportação de dados~~ — feito (`GET /auth/me/export`); falta validar o formato com advogado.
-5. **Designação de um Encarregado (DPO)** — contato formal para o titular exercer seus direitos (Art. 41).
+5. ~~Designação de um Encarregado (DPO)~~ — Olavo Regis, contato `olavoregisdev@gmail.com` (ver seção 8 e o texto de Termos). Falta só a validação jurídica de que este é o arranjo adequado para o porte do produto.
 6. Avaliar se `behavior`/`predictions` precisam de consentimento específico separado do cadastro geral (seção 3).
 7. Processo formal de resposta a incidente de segurança (ver seção 8).
 
@@ -86,4 +86,4 @@ Proposta de fluxo em caso de suspeita ou confirmação de incidente (vazamento, 
 4. **Notificar a ANPD e os titulares afetados em prazo razoável** (Art. 48) se o incidente puder acarretar risco ou dano relevante — **o prazo exato e o modelo de comunicado precisam de validação jurídica**, a LGPD não fixa um número de dias como o GDPR faz.
 5. **Corrigir a causa raiz** e, se aplicável, adicionar um teste de regressão (prática já seguida neste projeto para bugs funcionais — ver ARCHITECTURE.md seção 11).
 
-Hoje **não existe um canal formal** (e-mail dedicado, formulário) para um titular ou pesquisador de segurança reportar uma suspeita de incidente — isso deveria existir antes de produção real.
+Canal formal: `olavoregisdev@gmail.com` (Encarregado: Olavo Regis — ver o texto de Termos de Uso/Política de Privacidade em `packages/app-ui/src/pages/legal.rs`), para um titular ou pesquisador de segurança reportar uma suspeita de incidente ou exercer qualquer direito da seção 4. Falta formalizar o SLA de resposta e o processo de triagem dessa caixa antes de produção real com dados de terceiros em volume.

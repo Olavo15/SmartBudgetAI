@@ -19,6 +19,14 @@ class DebtRepository:
         result = await self._session.execute(select(Debt).where(Debt.id == debt_id))
         return result.scalar_one_or_none()
 
+    async def get_by_id_for_update(self, debt_id: uuid.UUID) -> Debt | None:
+        """A2: trava a linha — usado por DebtService.cancel, que decide se
+        a dívida pode ser cancelada."""
+        result = await self._session.execute(
+            select(Debt).where(Debt.id == debt_id).with_for_update()
+        )
+        return result.scalar_one_or_none()
+
     async def list_for_user(self, user_id: uuid.UUID) -> list[Debt]:
         result = await self._session.execute(
             select(Debt).where(Debt.user_id == user_id).order_by(Debt.created_at)

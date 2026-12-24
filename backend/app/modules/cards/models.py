@@ -50,6 +50,13 @@ class CardPurchase(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     purchase_date: Mapped[date_] = mapped_column(Date, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     is_reversed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # BL-06: espelha journal_entries.category_id (ver LedgerService.
+    # post_entry) — mesma duplicação que Transaction.category_id já tem,
+    # para a tela de cartões mostrar/editar a categoria sem precisar
+    # juntar com journal_entries.
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id"), nullable=True, index=True
+    )
 
     installments: Mapped[list["CardInstallment"]] = relationship(
         back_populates="purchase", cascade="all, delete-orphan"
@@ -70,6 +77,14 @@ class CardInstallment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         SAEnum(CardInstallmentStatus, name="card_installment_status"),
         nullable=False,
         default=CardInstallmentStatus.PENDING,
+    )
+    # BL-04: qual pagamento pagou esta parcela — sem o vínculo, estornar UM
+    # pagamento de uma fatura reaberta (uma compra nova pode reabrir uma
+    # fatura já paga, ver CardService._get_or_create_invoice) não tinha
+    # como saber quais parcelas voltam a pendente e quais pertencem a um
+    # pagamento mais recente ainda válido.
+    paid_by_payment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("payments.id"), nullable=True, index=True
     )
 
     purchase: Mapped["CardPurchase"] = relationship(back_populates="installments")

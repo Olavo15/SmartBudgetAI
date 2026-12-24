@@ -166,6 +166,13 @@ fn BudgetSummary(summary: MonthSummaryResponse, on_changed: EventHandler<()>) ->
                 p { "Disponível: " strong { "R$ {format_brl(summary.available)}" } }
             }
         }
+        // BL-06: compra de cartão, obrigação ou transação sem categoria
+        // escolhida não aparece em nenhum orçamento — sem esta linha, a
+        // soma dos cartões acima nunca batia com "Despesas do mês" do
+        // painel sempre que houvesse gasto não categorizado.
+        if summary.uncategorized_spent > Decimal::ZERO {
+            p { class: "hint", "Sem categoria: R$ {format_brl(summary.uncategorized_spent)}" }
+        }
         div { class: "budget-categories",
             for category in summary.categories.iter() {
                 div { class: "budget-category-row",

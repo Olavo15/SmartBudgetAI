@@ -22,6 +22,11 @@ class RecurringRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     end_date: Mapped[date_ | None] = mapped_column(Date, nullable=True)
     expense_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
     liability_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    # BL-06: categoria herdada por toda ocorrência gerada por esta regra
+    # (ver ObligationService.generate_occurrences).
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id"), nullable=True, index=True
+    )
 
 
 class Obligation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -46,4 +51,10 @@ class Obligation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     liability_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
     journal_entry_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("journal_entries.id"), nullable=False, index=True
+    )
+    # BL-06: espelha journal_entries.category_id — mesma duplicação de
+    # Transaction.category_id, para a tela mostrar/filtrar sem juntar com
+    # journal_entries.
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id"), nullable=True, index=True
     )

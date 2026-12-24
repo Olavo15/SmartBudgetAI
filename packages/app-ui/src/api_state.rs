@@ -225,6 +225,21 @@ impl ApiState {
         self.current_user.read().as_ref().is_some_and(|user| !user.has_seen_tutorial)
     }
 
+    /// BL-07: quem aceitou uma versão anterior dos Termos de Uso (ou nunca
+    /// aceitou nenhuma, de uma conta criada antes de B13) precisa aceitar
+    /// a vigente antes de continuar usando o app — ver ReacceptTermsPage.
+    pub fn needs_terms_reaccept(&self) -> bool {
+        self.current_user.read().as_ref().is_some_and(|user| {
+            user.terms_version.as_deref() != Some(crate::pages::CURRENT_TERMS_VERSION)
+        })
+    }
+
+    pub async fn accept_terms(mut self) -> Result<(), ApiError> {
+        let user = self.client().accept_terms(crate::pages::CURRENT_TERMS_VERSION).await?;
+        self.current_user.set(Some(user));
+        Ok(())
+    }
+
     pub async fn complete_tutorial(mut self) -> Result<(), ApiError> {
         let user = self.client().complete_tutorial().await?;
         self.current_user.set(Some(user));
