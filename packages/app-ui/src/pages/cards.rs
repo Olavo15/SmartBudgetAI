@@ -604,7 +604,13 @@ fn PayInvoiceForm(on_pay: EventHandler<Uuid>, pending: bool) -> Element {
                     }
                 }
             }
-            _ => rsx! {},
+            // U8: antes, qualquer caso fora de "contas carregadas e não
+            // vazias" (ainda carregando, erro de rede, ou lista vazia)
+            // fazia o botão "Pagar fatura" sumir em silêncio, sem explicar
+            // por quê nem dar um jeito de tentar de novo.
+            None => rsx! { p { "Carregando contas..." } },
+            Some(Err(err)) => rsx! { p { class: "error", role: "alert", "Erro ao carregar contas: {err}" } },
+            Some(Ok(_)) => rsx! { p { class: "hint", "Cadastre uma conta para poder pagar a fatura." } },
         }}
     }
 }

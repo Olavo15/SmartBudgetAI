@@ -254,8 +254,10 @@ fn TransactionRow(transaction: TransactionResponse, on_changed: EventHandler<()>
         move |_| {
             let api = api.clone();
             spawn(async move {
-                if api.client().reconcile_transaction(transaction_id).await.is_ok() {
-                    on_changed.call(());
+                error.set(None);
+                match api.client().reconcile_transaction(transaction_id).await {
+                    Ok(_) => on_changed.call(()),
+                    Err(err) => error.set(Some(err.to_string())),
                 }
             });
         }
@@ -270,8 +272,10 @@ fn TransactionRow(transaction: TransactionResponse, on_changed: EventHandler<()>
         move |_| {
             let api = api.clone();
             spawn(async move {
-                if api.client().unreconcile_transaction(transaction_id).await.is_ok() {
-                    on_changed.call(());
+                error.set(None);
+                match api.client().unreconcile_transaction(transaction_id).await {
+                    Ok(_) => on_changed.call(()),
+                    Err(err) => error.set(Some(err.to_string())),
                 }
             });
         }

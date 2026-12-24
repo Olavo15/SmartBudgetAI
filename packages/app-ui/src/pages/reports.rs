@@ -474,6 +474,7 @@ fn RecurringPatternCard(pattern: RecurringPatternResponse) -> Element {
 fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
     let api = use_context::<ApiState>();
     let mut submitted = use_signal(|| None::<FeedbackRating>);
+    let mut error = use_signal(|| None::<String>);
 
     let subject_type_helpful = subject_type.clone();
     let subject_key_helpful = subject_key.clone();
@@ -482,6 +483,7 @@ fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
         let subject_type = subject_type_helpful.clone();
         let subject_key = subject_key_helpful.clone();
         spawn(async move {
+            error.set(None);
             let result = api
                 .client()
                 .submit_feedback(&FeedbackCreateRequest {
@@ -491,8 +493,9 @@ fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
                     comment: None,
                 })
                 .await;
-            if result.is_ok() {
-                submitted.set(Some(FeedbackRating::Helpful));
+            match result {
+                Ok(_) => submitted.set(Some(FeedbackRating::Helpful)),
+                Err(err) => error.set(Some(err.to_string())),
             }
         });
     };
@@ -502,6 +505,7 @@ fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
         let subject_type = subject_type.clone();
         let subject_key = subject_key.clone();
         spawn(async move {
+            error.set(None);
             let result = api
                 .client()
                 .submit_feedback(&FeedbackCreateRequest {
@@ -511,8 +515,9 @@ fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
                     comment: None,
                 })
                 .await;
-            if result.is_ok() {
-                submitted.set(Some(FeedbackRating::NotHelpful));
+            match result {
+                Ok(_) => submitted.set(Some(FeedbackRating::NotHelpful)),
+                Err(err) => error.set(Some(err.to_string())),
             }
         });
     };
@@ -526,6 +531,9 @@ fn FeedbackButtons(subject_type: String, subject_key: String) -> Element {
             } else {
                 button { r#type: "button", class: "link-button", onclick: send_helpful, "Útil" }
                 button { r#type: "button", class: "link-button", onclick: send_not_helpful, "Não útil" }
+                if let Some(message) = error() {
+                    span { class: "error", role: "alert", "{message}" }
+                }
             }
         }
     }

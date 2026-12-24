@@ -61,11 +61,14 @@ fn MemorySection() -> Element {
 fn MemoryFactRow(fact: MemoryFactResponse, on_deleted: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
     let fact_id = fact.id;
+    let mut error = use_signal(|| None::<String>);
     let delete = move |_| {
         let api = api.clone();
         spawn(async move {
-            if api.client().forget_fact(fact_id).await.is_ok() {
-                on_deleted.call(());
+            error.set(None);
+            match api.client().forget_fact(fact_id).await {
+                Ok(_) => on_deleted.call(()),
+                Err(err) => error.set(Some(err.to_string())),
             }
         });
     };
@@ -77,6 +80,9 @@ fn MemoryFactRow(fact: MemoryFactResponse, on_deleted: EventHandler<()>) -> Elem
                 span { "{fact.value}" }
             }
             button { r#type: "button", class: "link-button", onclick: delete, "Apagar" }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
         }
     }
 }

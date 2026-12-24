@@ -53,12 +53,16 @@ pub fn NotificationsPage() -> Element {
 #[component]
 fn NotificationsList(notifications: Vec<NotificationResponse>, on_read: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
+    let mut error = use_signal(|| None::<String>);
 
     if notifications.is_empty() {
         return rsx! { p { "Nenhum alerta por aqui." } };
     }
 
     rsx! {
+        if let Some(message) = error() {
+            p { class: "error", role: "alert", "{message}" }
+        }
         div { class: "goals-list",
             for notification in notifications.iter() {
                 div {
@@ -76,8 +80,10 @@ fn NotificationsList(notifications: Vec<NotificationResponse>, on_read: EventHan
                                 move |_| {
                                     let api = api.clone();
                                     spawn(async move {
-                                        if api.client().mark_notification_read(notification_id).await.is_ok() {
-                                            on_read.call(());
+                                        error.set(None);
+                                        match api.client().mark_notification_read(notification_id).await {
+                                            Ok(_) => on_read.call(()),
+                                            Err(err) => error.set(Some(err.to_string())),
                                         }
                                     });
                                 }
