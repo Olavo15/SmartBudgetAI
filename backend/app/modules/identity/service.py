@@ -488,6 +488,31 @@ class IdentityService:
             export[table] = [dict(row._mapping) for row in result.all()]
         return export
 
+    async def update_profile(self, user: User, name: str) -> User:
+        """U14: antes não havia nenhum jeito de trocar o nome estando
+        logado — só no formulário de cadastro, uma única vez."""
+        user.name = name
+        await self._db.flush()
+        return user
+
+    async def change_password(self, user: User, current_password: str, new_password: str) -> User:
+        """U14: trocar a senha estando logado (antes só existia via "esqueci
+        minha senha"). Exige a senha atual pelo mesmo motivo de disable_mfa/
+        delete_account: uma sessão roubada sozinha não pode trocar a senha
+        e travar o dono para fora."""
+        if not verify_password(current_password, user.password_hash):
+            raise InvalidCredentialError("Senha atual incorreta.")
+        user.password_hash = hash_password(new_password)
+        if not user.mfa_enabled:
+            self._clear_pending_mfa_secret(user)
+        # Mesmo raciocínio de confirm_password_reset: trocar a senha
+        # invalida todas as sessões, inclusive esta — quem trocou precisa
+        # entrar de novo com a senha nova, e qualquer outra sessão com a
+        # senha antiga (ex.: vazada) perde o acesso imediatamente.
+        await self._sessions.revoke_all_for_user(user.id, utcnow())
+        await self._db.flush()
+        return user
+
     async def mark_tutorial_seen(self, user: User) -> None:
         user.has_seen_tutorial = True
         await self._db.flush()

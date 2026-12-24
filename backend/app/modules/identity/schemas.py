@@ -53,6 +53,23 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class UpdateProfileRequest(BaseModel):
+    """U14: antes não havia jeito de trocar o nome estando logado — só no
+    cadastro."""
+
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _password_strength(cls, value: str) -> str:
+        return _validate_password_strength(value)
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -237,6 +237,14 @@ impl ApiClient {
         self.send(self.http.get(self.url("/auth/me"))).await
     }
 
+    pub async fn update_profile(&self, payload: &UpdateProfileRequest) -> Result<UserResponse, ApiError> {
+        self.send(self.http.patch(self.url("/auth/me")).json(payload)).await
+    }
+
+    pub async fn change_password(&self, payload: &ChangePasswordRequest) -> Result<UserResponse, ApiError> {
+        self.send(self.http.post(self.url("/auth/change-password")).json(payload)).await
+    }
+
     pub async fn logout(&self) -> Result<(), ApiError> {
         self.send_no_content(self.http.post(self.url("/auth/logout"))).await
     }

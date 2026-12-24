@@ -1,3 +1,4 @@
+use app_core::types::{ChangePasswordRequest, UpdateProfileRequest};
 use dioxus::prelude::*;
 
 use crate::api_state::ApiState;
@@ -16,6 +17,12 @@ pub fn SecurityPage() -> Element {
     rsx! {
         div { class: "page",
             h2 { "Segurança" }
+            // U14: antes não havia NENHUM jeito de trocar nome ou senha
+            // estando logado — só no cadastro (nome) ou via "esqueci minha
+            // senha" (senha).
+            h3 { "Perfil" }
+            ProfileForm {}
+            ChangePasswordForm {}
             h3 { "Autenticação em duas etapas (TOTP)" }
             if let Some(codes) = recovery_codes_to_show() {
                 RecoveryCodesCard { codes, on_acknowledge: move |_| recovery_codes_to_show.set(None) }
@@ -29,6 +36,129 @@ pub fn SecurityPage() -> Element {
             h3 { "Meus dados" }
             ExportDataCard {}
             DeleteAccountCard { mfa_enabled }
+        }
+    }
+}
+
+#[component]
+fn ProfileForm() -> Element {
+    let mut api = use_context::<ApiState>();
+    let current_name = api.current_user.read().as_ref().and_then(|user| user.name.clone()).unwrap_or_default();
+    let mut name = use_signal(|| current_name);
+    let mut error = use_signal(|| None::<String>);
+    let mut saved = use_signal(|| false);
+    let mut is_saving = use_signal(|| false);
+
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
+        if is_saving() {
+            return;
+        }
+        let name_value = name();
+        spawn(async move {
+            is_saving.set(true);
+            error.set(None);
+            saved.set(false);
+            match api.client().update_profile(&UpdateProfileRequest { name: name_value }).await {
+                Ok(user) => {
+                    api.current_user.set(Some(user));
+                    saved.set(true);
+                }
+                Err(err) => error.set(Some(err.to_string())),
+            }
+            is_saving.set(false);
+        });
+    };
+
+    rsx! {
+        div { class: "card",
+            form { onsubmit: submit, class: "form-row",
+                label { r#for: "profile-name", class: "visually-hidden", "Nome" }
+                input {
+                    id: "profile-name",
+                    autocomplete: "name",
+                    value: "{name}",
+                    oninput: move |event| name.set(event.value()),
+                }
+                button { r#type: "submit", disabled: is_saving(), "Salvar nome" }
+            }
+            if saved() {
+                p { class: "status-ok", "Nome atualizado." }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn ChangePasswordForm() -> Element {
+    let api = use_context::<ApiState>();
+    let mut current_password = use_signal(String::new);
+    let mut new_password = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    let mut is_saving = use_signal(|| false);
+
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
+        if is_saving() {
+            return;
+        }
+        let api = api.clone();
+        let current_password_value = current_password();
+        let new_password_value = new_password();
+        spawn(async move {
+            is_saving.set(true);
+            error.set(None);
+            let result = api
+                .client()
+                .change_password(&ChangePasswordRequest {
+                    current_password: current_password_value,
+                    new_password: new_password_value,
+                })
+                .await;
+            match result {
+                // U14: trocar a senha revoga todas as sessões no servidor
+                // (mesma regra de "esqueci minha senha") — a sessão local
+                // (com a senha antiga) já não vale mais, então desloga
+                // direto em vez de deixar a próxima chamada falhar com 401
+                // sem explicação.
+                Ok(_) => api.logout(),
+                Err(err) => {
+                    error.set(Some(err.to_string()));
+                    is_saving.set(false);
+                }
+            }
+        });
+    };
+
+    rsx! {
+        div { class: "card",
+            form { onsubmit: submit, class: "form-row",
+                label { r#for: "change-password-current", class: "visually-hidden", "Senha atual" }
+                input {
+                    id: "change-password-current",
+                    r#type: "password",
+                    placeholder: "Senha atual",
+                    autocomplete: "current-password",
+                    value: "{current_password}",
+                    oninput: move |event| current_password.set(event.value()),
+                }
+                label { r#for: "change-password-new", class: "visually-hidden", "Nova senha" }
+                input {
+                    id: "change-password-new",
+                    r#type: "password",
+                    placeholder: "Nova senha",
+                    autocomplete: "new-password",
+                    value: "{new_password}",
+                    oninput: move |event| new_password.set(event.value()),
+                }
+                button { r#type: "submit", disabled: is_saving(), "Trocar senha" }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
         }
     }
 }

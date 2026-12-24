@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ConflictError, SessionExpiredError, UnauthorizedError
+from app.core.errors import ConflictError, InvalidCredentialError, SessionExpiredError, UnauthorizedError
 from app.modules.accounts.domain import AccountType
 from app.modules.accounts.service import LedgerService
 from app.modules.identity.service import IdentityService
@@ -22,6 +22,42 @@ async def test_register_and_authenticate(db_session: AsyncSession):
 
     authenticated = await service.authenticate("ana@example.com", "s3nha-forte")
     assert authenticated.id == user.id
+
+
+@pytest.mark.asyncio
+async def test_update_profile_changes_name(db_session: AsyncSession):
+    """U14: antes não havia jeito de trocar o nome estando logado."""
+    service = IdentityService(db_session)
+    user = await service.register("profile-a@example.com", "s3nha-forte", "Nome Antigo")
+
+    updated = await service.update_profile(user, "Nome Novo")
+
+    assert updated.name == "Nome Novo"
+
+
+@pytest.mark.asyncio
+async def test_change_password_requires_current_password(db_session: AsyncSession):
+    service = IdentityService(db_session)
+    user = await service.register("profile-b@example.com", "s3nha-forte", "Teste")
+
+    with pytest.raises(InvalidCredentialError):
+        await service.change_password(user, "senha-errada", "Senha-Nova-123!")
+
+
+@pytest.mark.asyncio
+async def test_change_password_updates_hash_and_revokes_sessions(db_session: AsyncSession):
+    """U14: trocar a senha estando logado (antes só existia via "esqueci
+    minha senha") revoga as sessões, como a troca via reset já fazia."""
+    service = IdentityService(db_session)
+    user = await service.register("profile-c@example.com", "s3nha-forte", "Teste")
+    token = await service.issue_session(user)
+
+    await service.change_password(user, "s3nha-forte", "Senha-Nova-123!")
+
+    authenticated = await service.authenticate("profile-c@example.com", "Senha-Nova-123!")
+    assert authenticated.id == user.id
+    with pytest.raises(SessionExpiredError):
+        await service.get_current_user(token)
 
 
 @pytest.mark.asyncio

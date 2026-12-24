@@ -76,7 +76,6 @@ fn MemoryFactRow(fact: MemoryFactResponse, on_deleted: EventHandler<()>) -> Elem
     rsx! {
         div { class: "budget-category-row",
             div { class: "budget-category-label",
-                span { "{fact.kind}: {fact.key}" }
                 span { "{fact.value}" }
             }
             button { r#type: "button", class: "link-button", onclick: delete, "Apagar" }
@@ -87,11 +86,16 @@ fn MemoryFactRow(fact: MemoryFactResponse, on_deleted: EventHandler<()>) -> Elem
     }
 }
 
+// U14: antes eram três campos técnicos (Tipo/Chave/Valor) — ninguém sem
+// conhecimento de como o SmartAI organiza a memória internamente saberia o
+// que digitar em "Chave (ex: limite_alerta)". Um único campo livre,
+// `MemoryService.remember` já trata (kind, key) repetidos como correção em
+// vez de duplicata, então reusar sempre o mesmo "kind" fixo é seguro aqui.
+const MEMORY_NOTE_KIND: &str = "nota";
+
 #[component]
 fn MemoryFactForm(on_created: EventHandler<()>) -> Element {
     let api = use_context::<ApiState>();
-    let mut kind = use_signal(String::new);
-    let mut key = use_signal(String::new);
     let mut value = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
@@ -99,20 +103,28 @@ fn MemoryFactForm(on_created: EventHandler<()>) -> Element {
     let submit = move |event: FormEvent| {
         event.prevent_default();
         let api = api.clone();
-        let kind_value = kind();
-        let key_value = key();
         let value_value = value();
+        if value_value.trim().is_empty() {
+            return;
+        }
+        // A chave precisa ser única por (usuário, kind) e caber em 200
+        // caracteres (ver MemoryFact.key) — os primeiros 200 caracteres do
+        // próprio texto servem de chave; reenviar o MESMO texto corrige a
+        // nota existente em vez de duplicá-la.
+        let key_value: String = value_value.chars().take(200).collect();
         spawn(async move {
             is_loading.set(true);
             error.set(None);
             let result = api
                 .client()
-                .remember_fact(&MemoryFactCreateRequest { kind: kind_value, key: key_value, value: value_value })
+                .remember_fact(&MemoryFactCreateRequest {
+                    kind: MEMORY_NOTE_KIND.to_string(),
+                    key: key_value,
+                    value: value_value,
+                })
                 .await;
             match result {
                 Ok(_) => {
-                    kind.set(String::new());
-                    key.set(String::new());
                     value.set(String::new());
                     on_created.call(());
                 }
@@ -124,24 +136,10 @@ fn MemoryFactForm(on_created: EventHandler<()>) -> Element {
 
     rsx! {
         form { onsubmit: submit, class: "form-row",
-            label { class: "visually-hidden", r#for: "memory-kind", "Tipo" }
-            input {
-                id: "memory-kind",
-                placeholder: "Tipo (ex: preferência)",
-                value: "{kind}",
-                oninput: move |event| kind.set(event.value()),
-            }
-            label { class: "visually-hidden", r#for: "memory-key", "Chave" }
-            input {
-                id: "memory-key",
-                placeholder: "Chave (ex: limite_alerta)",
-                value: "{key}",
-                oninput: move |event| key.set(event.value()),
-            }
-            label { class: "visually-hidden", r#for: "memory-value", "Valor" }
+            label { class: "visually-hidden", r#for: "memory-value", "O que devo lembrar?" }
             input {
                 id: "memory-value",
-                placeholder: "Valor",
+                placeholder: "O que devo lembrar?",
                 value: "{value}",
                 oninput: move |event| value.set(event.value()),
             }

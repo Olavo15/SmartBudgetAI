@@ -9,6 +9,7 @@ from app.modules.identity.dependencies import get_current_user, get_identity_ser
 from app.modules.identity.models import User
 from app.modules.identity.schemas import (
     AccountDeletionRequest,
+    ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
     MfaDisableRequest,
@@ -22,6 +23,7 @@ from app.modules.identity.schemas import (
     PasswordResetStartResponse,
     RegisterRequest,
     SessionResponse,
+    UpdateProfileRequest,
     UserResponse,
 )
 from app.modules.identity.security import hash_token
@@ -175,6 +177,30 @@ async def logout_all_devices(
 @router.get("/me", response_model=UserResponse)
 async def me(current_user: User = Depends(get_current_user)) -> User:
     return current_user
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_profile(
+    payload: UpdateProfileRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    identity_service: IdentityService = Depends(get_identity_service),
+) -> User:
+    user = await identity_service.update_profile(current_user, payload.name)
+    await db.commit()
+    return user
+
+
+@router.post("/change-password", response_model=UserResponse)
+async def change_password(
+    payload: ChangePasswordRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+    identity_service: IdentityService = Depends(get_identity_service),
+) -> User:
+    user = await identity_service.change_password(current_user, payload.current_password, payload.new_password)
+    await db.commit()
+    return user
 
 
 @router.get("/me/export")
