@@ -14,6 +14,12 @@ from app.modules.transactions.domain import TransactionKind
 from app.modules.transactions.service import TransactionService
 
 HISTORY_MONTHS = 6
+# U5: exige pelo menos este número de meses FECHADOS e REAIS (a partir do
+# primeiro lançamento do usuário) antes de calcular qualquer média — sem
+# isso, meses anteriores ao início do uso do app entravam no histórico como
+# "renda zero", puxando a média para baixo (ex.: um único mês de R$ 6.000
+# virava previsão de R$ 1.000, dividido por 6 posições fixas).
+MIN_REAL_HISTORY_MONTHS = 3
 
 
 @dataclass(frozen=True)
@@ -52,12 +58,30 @@ class PredictionService:
         current_month_start = first_day_of_month(today)
         horizon_month = next_month(current_month_start)
 
-        month_starts = []
-        cursor = add_months(current_month_start, -1)
-        for _ in range(history_months):
-            month_starts.append(cursor)
-            cursor = add_months(cursor, -1)
-        month_starts.reverse()
+        # U5: nunca olha para meses ANTERIORES ao primeiro lançamento do
+        # usuário — esses meses não são "renda zero", são meses em que o app
+        # ainda nem existia para essa conta.
+        earliest_month = await self._ledger.earliest_activity_month(user_id)
+
+        month_starts: list[date] = []
+        if earliest_month is not None:
+            cursor = add_months(current_month_start, -1)
+            for _ in range(history_months):
+                if cursor < earliest_month:
+                    break
+                month_starts.append(cursor)
+                cursor = add_months(cursor, -1)
+            month_starts.reverse()
+
+        if len(month_starts) < MIN_REAL_HISTORY_MONTHS:
+            return MonthForecast(
+                horizon_month=horizon_month,
+                basis_months=len(month_starts),
+                income=None,
+                expense=None,
+                projected_net_worth=None,
+                insufficient_history=True,
+            )
 
         income_history: list[Decimal] = []
         expense_history: list[Decimal] = []

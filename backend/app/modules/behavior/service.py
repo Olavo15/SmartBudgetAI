@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dates import add_months
+from app.modules.accounts.service import LedgerService
 from app.modules.behavior.domain import (
     CategoryHabit,
     RecurringPattern,
@@ -21,6 +22,7 @@ from app.modules.transactions.service import TransactionService
 class BehaviorService:
     def __init__(self, session: AsyncSession) -> None:
         self._transactions = TransactionService(session)
+        self._ledger = LedgerService(session)
 
     async def detect_recurring_expenses(self, user_id: uuid.UUID, months: int = 6) -> list[RecurringPattern]:
         today = date.today()
@@ -42,12 +44,24 @@ class BehaviorService:
     async def category_habits(self, user_id: uuid.UUID, months: int = 6) -> list[CategoryHabit]:
         today = date.today()
         current_month_start = first_day_of_month(today)
-        month_starts = []
+
+        # U5: não inclui meses anteriores ao primeiro lançamento do usuário
+        # no histórico — sem este corte, esses meses entravam como "gasto
+        # zero" na média, puxando-a artificialmente para baixo (mesma
+        # distorção de PredictionService.forecast_next_month).
+        earliest_month = await self._ledger.earliest_activity_month(user_id)
+
+        month_starts: list[date] = []
         cursor = current_month_start
         for _ in range(months):
+            if earliest_month is not None and cursor < earliest_month:
+                break
             month_starts.append(cursor)
             cursor = add_months(cursor, -1)
         month_starts.reverse()
+
+        if not month_starts:
+            return []
 
         # A16: uma única consulta agregada por (mês, categoria) para todo o
         # período, em vez de uma consulta por categoria POR mês (antes:

@@ -70,6 +70,15 @@ class JournalRepository:
     async def delete_entry(self, entry: JournalEntry) -> None:
         await self._session.delete(entry)
 
+    async def earliest_entry_date(self, user_id: uuid.UUID) -> date | None:
+        """U5: data do primeiro lançamento do usuário — usada para não tratar
+        meses ANTES de o usuário começar a usar o app como "mês de renda
+        zero" nas médias de previsão e hábitos de consumo."""
+        result = await self._session.execute(
+            select(func.min(JournalEntry.occurred_on)).where(JournalEntry.user_id == user_id)
+        )
+        return result.scalar_one_or_none()
+
     async def get_entry(self, entry_id: uuid.UUID) -> JournalEntry | None:
         result = await self._session.execute(
             select(JournalEntry)

@@ -289,30 +289,38 @@ class DashboardService:
 
         highlights: list[Highlight] = []
 
-        current_expense = monthly_totals[-1].expense
-        previous_expenses = [m.expense for m in monthly_totals[:-1]]
-        if previous_expenses:
-            average = sum(previous_expenses) / len(previous_expenses)
-            if average > 0:
-                diff_pct = ((current_expense - average) / average) * 100
-                if diff_pct <= Decimal("-1"):
-                    highlights.append(
-                        Highlight(
-                            title=f"{month_label(current_month_start)} teve o menor gasto do período",
-                            detail=f"{abs(diff_pct):.0f}% abaixo da média dos demais meses.",
-                            tone="positive",
-                        )
+        # U6: o mês corrente (`monthly_totals[-1]`) está sempre incompleto —
+        # compará-lo com a média dos meses anteriores dizia "teve o menor
+        # gasto do período" sempre que ele estivesse 1% abaixo da média, o
+        # que é quase sempre verdade para um mês ainda em andamento, MESMO
+        # quando ele não é, de fato, o de menor gasto. Em vez de comparar
+        # com uma média, identifica o mês FECHADO de menor e de maior gasto
+        # e só destaca os dois quando houver pelo menos 2 meses fechados
+        # para comparar.
+        closed_totals = monthly_totals[:-1]
+        if len(closed_totals) >= 2:
+            lowest = min(closed_totals, key=lambda m: m.expense)
+            highest = max(closed_totals, key=lambda m: m.expense)
+            if lowest.month != highest.month:
+                highlights.append(
+                    Highlight(
+                        title=f"{month_label(lowest.month)} teve o menor gasto do período",
+                        detail=f"R$ {lowest.expense}, entre os meses já fechados.",
+                        tone="positive",
                     )
-                elif diff_pct >= Decimal("1"):
-                    highlights.append(
-                        Highlight(
-                            title=f"{month_label(current_month_start)} teve o maior gasto do período",
-                            detail=f"{diff_pct:.0f}% acima da média dos demais meses.",
-                            tone="warning",
-                        )
+                )
+                highlights.append(
+                    Highlight(
+                        title=f"{month_label(highest.month)} teve o maior gasto do período",
+                        detail=f"R$ {highest.expense}, entre os meses já fechados.",
+                        tone="warning",
                     )
+                )
 
-        red_months = [m for m in monthly_totals if m.surplus < 0]
+        # U6: também só entre meses fechados — o mês corrente pode estar
+        # "no vermelho" simplesmente porque a receita do mês (ex.: salário)
+        # ainda não entrou, não porque o mês de fato terminou deficitário.
+        red_months = [m for m in closed_totals if m.surplus < 0]
         if red_months:
             worst = min(red_months, key=lambda m: m.surplus)
             label = "o único mês no vermelho" if len(red_months) == 1 else "o pior mês do período"

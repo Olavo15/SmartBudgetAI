@@ -33,14 +33,17 @@ async def _setup(db_session: AsyncSession, email: str):
 async def test_snapshot_forecast_is_idempotent(db_session: AsyncSession):
     user, wallet, income_account, expense_account = await _setup(db_session, "eval-a@example.com")
     transactions = TransactionService(db_session)
-    await transactions.record_income(
-        user.id, "Salário", add_months(date.today(), -1), Decimal("1000.00"), wallet.id, income_account.id
-    )
+    # U5: precisa de pelo menos 3 meses FECHADOS reais para o histórico
+    # deixar de ser "insuficiente" (ver PredictionService.forecast_next_month).
+    for i in (1, 2, 3):
+        await transactions.record_income(
+            user.id, "Salário", add_months(date.today(), -i), Decimal("1000.00"), wallet.id, income_account.id
+        )
 
     evaluation = EvaluationService(db_session)
     await evaluation.snapshot_forecast_if_needed(user.id)
 
-    # Uma segunda transação muda o que forecast_next_month calcularia agora,
+    # Uma nova transação muda o que forecast_next_month calcularia agora,
     # mas o snapshot já gravado para este mês deve permanecer o mesmo
     # (é um baseline imutável, não um valor que se atualiza sozinho).
     await transactions.record_income(
@@ -50,8 +53,9 @@ async def test_snapshot_forecast_is_idempotent(db_session: AsyncSession):
 
     snapshots = await evaluation.list_forecast_snapshots(user.id)
     assert len(snapshots) == 1
-    # Média móvel de 6 meses com só R$ 1000,00 em um deles: 1000/6 = 166.67.
-    assert snapshots[0].predicted_income == Decimal("166.67")
+    # Média móvel dos 3 meses reais, R$ 1000,00 em cada: 3000/3 = 1000.00 —
+    # não muda com o bônus lançado depois do primeiro snapshot.
+    assert snapshots[0].predicted_income == Decimal("1000.00")
 
 
 @pytest.mark.asyncio

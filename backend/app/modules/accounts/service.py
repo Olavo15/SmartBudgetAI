@@ -251,6 +251,12 @@ class LedgerService:
             for account in accounts
         }
 
+    async def earliest_activity_month(self, user_id: uuid.UUID) -> date | None:
+        """U5: mês (primeiro dia) do primeiro lançamento do usuário, ou
+        `None` se ainda não houver nenhum."""
+        earliest = await self._journal.earliest_entry_date(user_id)
+        return earliest.replace(day=1) if earliest is not None else None
+
     async def get_balance_as_of(self, user_id: uuid.UUID, account_id: uuid.UUID, as_of: date) -> Decimal:
         account = await self.get_account(user_id, account_id)
         total = await self._journal.sum_amount_for_account_as_of(account_id, as_of)

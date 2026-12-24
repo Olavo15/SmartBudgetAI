@@ -9,6 +9,7 @@ from app.modules.accounts.domain import AccountType
 from app.modules.accounts.service import LedgerService
 from app.modules.identity.service import IdentityService
 from app.modules.planning.service import PlanningService
+from app.modules.reports.domain import month_label
 from app.modules.reports.service import DashboardService
 from app.modules.transactions.models import CategoryKind
 from app.modules.transactions.service import TransactionService
@@ -24,20 +25,25 @@ async def test_monthly_overview_flags_month_with_lower_expense_as_positive(db_se
     transactions = TransactionService(db_session)
 
     today = date.today()
-    for i in range(1, 6):
+    # U6: o mês -1 (fechado) é o de menor gasto de verdade; o mês corrente
+    # (incompleto) tem um gasto ainda maior que todos — se a comparação
+    # olhasse para ele (bug antigo), o destaque sairia errado ou nem
+    # apareceria "menor gasto" no mês certo.
+    for i, amount in {1: "100.00", 2: "1000.00", 3: "1000.00", 4: "1000.00", 5: "1000.00"}.items():
         await transactions.record_expense(
-            user.id, f"Gasto mês -{i}", add_months(today, -i), Decimal("1000.00"), wallet.id, expense_account.id
+            user.id, f"Gasto mês -{i}", add_months(today, -i), Decimal(amount), wallet.id, expense_account.id
         )
     await transactions.record_expense(
-        user.id, "Gasto mês atual", today, Decimal("100.00"), wallet.id, expense_account.id
+        user.id, "Gasto mês atual", today, Decimal("9999.00"), wallet.id, expense_account.id
     )
 
     dashboard = DashboardService(db_session)
     overview = await dashboard.monthly_overview(user.id, months=6)
 
     assert len(overview.months) == 6
-    assert overview.months[-1].expense == Decimal("100.00")
+    assert overview.months[-1].expense == Decimal("9999.00")
     assert any(h.tone == "positive" and "menor gasto" in h.title for h in overview.highlights)
+    assert not any("menor gasto" in h.title and month_label(today) in h.title for h in overview.highlights)
 
 
 @pytest.mark.asyncio
@@ -50,8 +56,10 @@ async def test_monthly_overview_flags_red_month(db_session: AsyncSession):
     transactions = TransactionService(db_session)
 
     today = date.today()
+    # U6: no mês CORRENTE (incompleto), ainda faltando receita entrar, não
+    # conta como "mês no vermelho" — só um mês FECHADO deficitário conta.
     await transactions.record_expense(
-        user.id, "Gasto alto", today, Decimal("500.00"), wallet.id, expense_account.id
+        user.id, "Gasto alto", add_months(today, -1), Decimal("500.00"), wallet.id, expense_account.id
     )
 
     dashboard = DashboardService(db_session)
