@@ -169,7 +169,8 @@ fn PreferencesFields(preference: NotificationPreferenceResponse, on_saved: Event
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
 
-    let save = move |_| {
+    let save = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let due_soon_value = due_soon_horizon_days();
         let threshold_value = negative_balance_threshold();
@@ -224,6 +225,7 @@ fn PreferencesFields(preference: NotificationPreferenceResponse, on_saved: Event
 
     rsx! {
                 div { class: "card",
+                    form { onsubmit: save,
                     div { class: "form-row",
                         label {
                             input {
@@ -255,15 +257,17 @@ fn PreferencesFields(preference: NotificationPreferenceResponse, on_saved: Event
                         }
                     }
                     div { class: "form-row",
-                        label { "Avisar com quantos dias de antecedência:" }
+                        label { r#for: "pref-due-soon", "Avisar com quantos dias de antecedência:" }
                         input {
+                            id: "pref-due-soon",
                             value: "{due_soon_horizon_days}",
                             oninput: move |event| due_soon_horizon_days.set(event.value()),
                         }
                     }
                     div { class: "form-row",
-                        label { "Limite de saldo negativo (R$):" }
+                        label { r#for: "pref-negative-threshold", "Limite de saldo negativo (R$):" }
                         input {
+                            id: "pref-negative-threshold",
                             inputmode: "decimal",
                             value: "{negative_balance_threshold}",
                             oninput: move |event| negative_balance_threshold.set(event.value()),
@@ -273,37 +277,40 @@ fn PreferencesFields(preference: NotificationPreferenceResponse, on_saved: Event
                         }
                     }
                     div { class: "form-row",
-                        label { "Máximo de alertas por dia:" }
+                        label { r#for: "pref-max-alerts", "Máximo de alertas por dia:" }
                         input {
+                            id: "pref-max-alerts",
                             value: "{max_alerts_per_day}",
                             oninput: move |event| max_alerts_per_day.set(event.value()),
                         }
                     }
                     div { class: "form-row",
-                        label { "Horário silencioso — início (0-23):" }
+                        label { r#for: "pref-quiet-start", "Horário silencioso — início (0-23):" }
                         input {
+                            id: "pref-quiet-start",
                             placeholder: "ex: 22",
                             value: "{quiet_hours_start}",
                             oninput: move |event| quiet_hours_start.set(event.value()),
                         }
-                        label { "fim (0-23):" }
+                        label { r#for: "pref-quiet-end", "fim (0-23):" }
                         input {
+                            id: "pref-quiet-end",
                             placeholder: "ex: 7",
                             value: "{quiet_hours_end}",
                             oninput: move |event| quiet_hours_end.set(event.value()),
                         }
                     }
                     button {
-                        r#type: "button",
+                        r#type: "submit",
                         disabled: is_loading(),
-                        onclick: save,
                         if is_loading() { "Salvando..." } else { "Salvar preferências" },
                     }
                     if saved() {
                         p { class: "status-ok", "Preferências salvas." }
                     }
                     if let Some(message) = error() {
-                        p { class: "error", "{message}" }
+                        p { class: "error", role: "alert", "{message}" }
+                    }
                     }
                 }
     }

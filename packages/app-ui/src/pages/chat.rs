@@ -90,7 +90,8 @@ fn MemoryFactForm(on_created: EventHandler<()>) -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let kind_value = kind();
         let key_value = key();
@@ -116,31 +117,34 @@ fn MemoryFactForm(on_created: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
+            label { class: "visually-hidden", r#for: "memory-kind", "Tipo" }
             input {
+                id: "memory-kind",
                 placeholder: "Tipo (ex: preferência)",
                 value: "{kind}",
                 oninput: move |event| kind.set(event.value()),
             }
+            label { class: "visually-hidden", r#for: "memory-key", "Chave" }
             input {
+                id: "memory-key",
                 placeholder: "Chave (ex: limite_alerta)",
                 value: "{key}",
                 oninput: move |event| key.set(event.value()),
             }
+            label { class: "visually-hidden", r#for: "memory-value", "Valor" }
             input {
+                id: "memory-value",
                 placeholder: "Valor",
                 value: "{value}",
                 oninput: move |event| value.set(event.value()),
             }
-            button {
-                r#type: "button",
-                disabled: is_loading(),
-                onclick: submit,
+            button { r#type: "submit", disabled: is_loading(),
                 if is_loading() { "Salvando..." } else { "+ Lembrar" },
             }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -159,7 +163,8 @@ fn ChatConversation(conversation_id: Uuid) -> Element {
         async move { api.client().list_messages(conversation_id).await }
     });
 
-    let send = move |_| {
+    let send = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let content = draft();
         if content.trim().is_empty() {
@@ -195,15 +200,17 @@ fn ChatConversation(conversation_id: Uuid) -> Element {
             p { class: "hint", "O SmartAI está pensando..." }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
-        div { class: "chat-input-row",
+        form { onsubmit: send, class: "chat-input-row",
+            label { class: "visually-hidden", r#for: "chat-draft", "Pergunte sobre suas finanças" }
             input {
+                id: "chat-draft",
                 placeholder: "Pergunte sobre suas finanças",
                 value: "{draft}",
                 oninput: move |event| draft.set(event.value()),
             }
-            button { disabled: is_sending(), onclick: send, "Enviar" }
+            button { r#type: "submit", disabled: is_sending(), "Enviar" }
         }
     }
 }

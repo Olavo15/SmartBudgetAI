@@ -117,7 +117,8 @@ fn NewCardFormInner(accounts: Vec<AccountResponse>, on_created: EventHandler<()>
 
     // A18: liga `is_loading` antes do `spawn` — um duplo clique não pode
     // disparar duas chamadas de criação de cartão.
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
@@ -166,7 +167,7 @@ fn NewCardFormInner(accounts: Vec<AccountResponse>, on_created: EventHandler<()>
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
             label { r#for: "new-card-name", class: "visually-hidden", "Nome do cartão" }
             input {
                 id: "new-card-name",
@@ -216,10 +217,10 @@ fn NewCardFormInner(accounts: Vec<AccountResponse>, on_created: EventHandler<()>
                     option { value: "{account.id}", "{account.name}" }
                 }
             }
-            button { disabled: is_loading(), onclick: submit, "+ Cartão" }
+            button { r#type: "submit", disabled: is_loading(), "+ Cartão" }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -474,7 +475,8 @@ fn CardEditForm(card: CardResponse, on_saved: EventHandler<()>) -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut is_saving = use_signal(|| false);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let card_id = card.id;
         let name_value = name();
@@ -508,7 +510,7 @@ fn CardEditForm(card: CardResponse, on_saved: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
             label { r#for: "edit-card-name", class: "visually-hidden", "Nome do cartão" }
             input {
                 id: "edit-card-name",
@@ -543,10 +545,10 @@ fn CardEditForm(card: CardResponse, on_saved: EventHandler<()>) -> Element {
                 value: "{due_day}",
                 oninput: move |event| due_day.set(event.value()),
             }
-            button { disabled: is_saving(), onclick: submit, "Salvar" }
+            button { r#type: "submit", disabled: is_saving(), "Salvar" }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }
@@ -678,6 +680,7 @@ fn NewPurchaseFormInner(
     let api = use_context::<ApiState>();
     let mut description = use_signal(String::new);
     let mut total_amount = use_signal(String::new);
+    let mut purchase_date = use_signal(|| Local::now().date_naive());
     let mut installments_count = use_signal(|| "1".to_string());
     let mut expense_account_id = use_signal({
         let accounts = accounts.clone();
@@ -688,13 +691,15 @@ fn NewPurchaseFormInner(
 
     // A18: liga `is_loading` antes do `spawn` — um duplo clique em
     // "Registrar compra" não pode criar duas compras parceladas iguais.
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
         let api = api.clone();
         let description_value = description();
         let amount_value = total_amount();
+        let purchase_date_value = purchase_date();
         let installments_value = installments_count();
         let Some(expense_id) = expense_account_id() else {
             error.set(Some("Cadastre uma conta de despesa primeiro.".to_string()));
@@ -720,7 +725,7 @@ fn NewPurchaseFormInner(
                     card_id,
                     &CardPurchaseCreateRequest {
                         description: description_value.clone(),
-                        purchase_date: Local::now().date_naive(),
+                        purchase_date: purchase_date_value,
                         total_amount: amount_decimal,
                         expense_account_id: expense_id,
                         installments_count: installments_int,
@@ -742,14 +747,18 @@ fn NewPurchaseFormInner(
 
     rsx! {
         div { class: "card",
-            h3 { "Nova compra parcelada" }
-            div { class: "form-row",
+            h3 { "Nova compra" }
+            form { onsubmit: submit, class: "form-row",
+                label { class: "visually-hidden", r#for: "purchase-description", "Descrição" }
                 input {
+                    id: "purchase-description",
                     placeholder: "Descrição",
                     value: "{description}",
                     oninput: move |event| description.set(event.value()),
                 }
+                label { class: "visually-hidden", r#for: "purchase-amount", "Valor total" }
                 input {
+                    id: "purchase-amount",
                     inputmode: "decimal",
                     placeholder: "Valor total",
                     value: "{total_amount}",
@@ -758,7 +767,31 @@ fn NewPurchaseFormInner(
                 if let Some(parsed) = parse_brl(&total_amount()) {
                     span { class: "field-hint", "= R$ {format_brl(parsed)}" }
                 }
+                label { class: "visually-hidden", r#for: "purchase-date", "Data da compra" }
+                input {
+                    id: "purchase-date",
+                    r#type: "date",
+                    value: "{purchase_date().format(\"%Y-%m-%d\")}",
+                    oninput: move |event| {
+                        if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&event.value(), "%Y-%m-%d") {
+                            purchase_date.set(parsed);
+                        }
+                    },
+                }
+                button {
+                    r#type: "button",
+                    class: "link",
+                    onclick: move |_| purchase_date.set(Local::now().date_naive()),
+                    "Hoje",
+                }
+                button {
+                    r#type: "button",
+                    class: "link",
+                    onclick: move |_| purchase_date.set(Local::now().date_naive() - chrono::Duration::days(1)),
+                    "Ontem",
+                }
                 select {
+                    "aria-label": "Número de parcelas",
                     onchange: move |event| installments_count.set(event.value()),
                     option { value: "1", "1x" }
                     option { value: "2", "2x" }
@@ -768,15 +801,16 @@ fn NewPurchaseFormInner(
                     option { value: "12", "12x" }
                 }
                 select {
+                    "aria-label": "Conta de despesa",
                     onchange: move |event| expense_account_id.set(Uuid::parse_str(&event.value()).ok()),
                     for account in accounts.iter().filter(|a| a.kind == app_core::types::AccountType::Expense) {
                         option { value: "{account.id}", "{account.name}" }
                     }
                 }
-                button { disabled: is_loading(), onclick: submit, "Registrar compra" }
+                button { r#type: "submit", disabled: is_loading(), "Registrar compra" }
             }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }

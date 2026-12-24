@@ -59,21 +59,22 @@ fn EnrollMfaFlow(on_confirmed: EventHandler<Vec<String>>) -> Element {
         return rsx! {
             div { class: "card",
                 p { "Para ativar a autenticação em duas etapas, confirme sua senha atual:" }
-                div { class: "form-row",
+                form {
+                    onsubmit: move |event: FormEvent| {
+                        event.prevent_default();
+                        password.set(Some(password_input()));
+                    },
+                    class: "form-row",
                     label { r#for: "mfa-enroll-password", class: "visually-hidden", "Senha atual" }
                     input {
                         id: "mfa-enroll-password",
                         r#type: "password",
                         placeholder: "Senha atual",
+                        autocomplete: "current-password",
                         value: "{password_input}",
                         oninput: move |event| password_input.set(event.value()),
                     }
-                    button {
-                        r#type: "button",
-                        disabled: password_input().is_empty(),
-                        onclick: move |_| password.set(Some(password_input())),
-                        "Continuar",
-                    }
+                    button { r#type: "submit", disabled: password_input().is_empty(), "Continuar" }
                 }
             }
         };
@@ -116,7 +117,8 @@ fn ConfirmMfaForm(secret: String, qr_code_data_uri: String, on_confirmed: EventH
     // atualiza `current_user.mfa_enabled` — mas quem decide trocar de tela
     // é o componente avô (SecurityPage), via `on_confirmed`, para poder
     // mostrar os códigos de recuperação antes de trocar para `DisableMfaForm`.
-    let confirm = move |_| {
+    let confirm = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let code_value = code();
         spawn(async move {
@@ -137,18 +139,21 @@ fn ConfirmMfaForm(secret: String, qr_code_data_uri: String, on_confirmed: EventH
             p { "Ou digite manualmente este código no app:" }
             p { class: "mfa-secret", "{secret}" }
             p { "2. Digite abaixo o código de 6 dígitos gerado pelo app para confirmar:" }
-            div { class: "form-row",
+            form { onsubmit: confirm, class: "form-row",
+                label { r#for: "mfa-confirm-code", class: "visually-hidden", "Código de 6 dígitos" }
                 input {
+                    id: "mfa-confirm-code",
                     r#type: "text",
                     placeholder: "Código de 6 dígitos",
+                    autocomplete: "one-time-code",
                     maxlength: "6",
                     value: "{code}",
                     oninput: move |event| code.set(event.value()),
                 }
-                button { r#type: "button", disabled: is_loading(), onclick: confirm, "Confirmar e ativar" }
+                button { r#type: "submit", disabled: is_loading(), "Confirmar e ativar" }
             }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }
@@ -205,7 +210,8 @@ fn DisableMfaForm() -> Element {
     // exigida (B6): sem ela, uma sessão roubada que conseguisse calcular
     // um código TOTP válido (ex.: a partir de um secret recém-plantado)
     // conseguia desativar a proteção da conta sozinha.
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let code_value = code();
         let password_value = password();
@@ -223,12 +229,13 @@ fn DisableMfaForm() -> Element {
         div { class: "card",
             p { class: "status-ok", "Autenticação em duas etapas está ativada nesta conta." }
             p { "Para desativar, confirme sua senha atual e o código do seu app autenticador:" }
-            div { class: "form-row",
+            form { onsubmit: submit, class: "form-row",
                 label { r#for: "mfa-disable-password", class: "visually-hidden", "Senha atual" }
                 input {
                     id: "mfa-disable-password",
                     r#type: "password",
                     placeholder: "Senha atual",
+                    autocomplete: "current-password",
                     value: "{password}",
                     oninput: move |event| password.set(event.value()),
                 }
@@ -237,14 +244,15 @@ fn DisableMfaForm() -> Element {
                     id: "mfa-disable-code",
                     r#type: "text",
                     placeholder: "Código de 6 dígitos",
+                    autocomplete: "one-time-code",
                     maxlength: "6",
                     value: "{code}",
                     oninput: move |event| code.set(event.value()),
                 }
-                button { r#type: "button", disabled: is_loading(), onclick: submit, "Desativar" }
+                button { r#type: "submit", disabled: is_loading(), "Desativar" }
             }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }
@@ -351,6 +359,7 @@ fn DeleteAccountCard(mfa_enabled: bool) -> Element {
                     id: "delete-account-password",
                     r#type: "password",
                     placeholder: "Senha atual",
+                    autocomplete: "current-password",
                     value: "{password}",
                     oninput: move |event| password.set(event.value()),
                 }
@@ -381,7 +390,7 @@ fn DeleteAccountCard(mfa_enabled: bool) -> Element {
                 }
             }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }
@@ -415,7 +424,7 @@ fn LogoutAllDevicesCard() -> Element {
             p { "Encerra sua sessão em todos os dispositivos onde você estiver conectado (inclusive este)." }
             button { r#type: "button", disabled: is_loading(), onclick: submit, "Sair de todos os dispositivos" }
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }

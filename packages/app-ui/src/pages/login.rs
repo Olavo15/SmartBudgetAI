@@ -21,7 +21,8 @@ pub fn LoginPage(
     let mut is_loading = use_signal(|| false);
     let mut mfa_challenge_token = use_signal(|| None::<String>);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let email_value = email();
         let password_value = password();
@@ -66,56 +67,64 @@ pub fn LoginPage(
                 "Continue de onde parou e tenha o controle total da sua vida financeira."
             }
 
-            div { class: "input-group",
-                span { class: "input-icon", IconMail {} }
-                input {
-                    r#type: "email",
-                    placeholder: "E-mail",
-                    value: "{email}",
-                    oninput: move |event| email.set(event.value()),
-                }
-            }
-            div { class: "input-group",
-                span { class: "input-icon", IconLock {} }
-                input {
-                    r#type: if show_password() { "text" } else { "password" },
-                    placeholder: "Senha",
-                    value: "{password}",
-                    oninput: move |event| password.set(event.value()),
-                }
-                button {
-                    r#type: "button",
-                    class: "input-icon-toggle",
-                    "aria-label": if show_password() { "Ocultar senha" } else { "Mostrar senha" },
-                    onclick: move |_| show_password.set(!show_password()),
-                    IconEye { open: show_password() }
-                }
-            }
-
-            div { class: "checkbox-row spread",
-                label { class: "checkbox-label",
+            form { onsubmit: submit,
+                label { class: "visually-hidden", r#for: "login-email", "E-mail" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconMail {} }
                     input {
-                        r#type: "checkbox",
-                        checked: remember_me(),
-                        onchange: move |event| remember_me.set(event.checked()),
+                        id: "login-email",
+                        r#type: "email",
+                        placeholder: "E-mail",
+                        autocomplete: "email",
+                        value: "{email}",
+                        oninput: move |event| email.set(event.value()),
                     }
-                    "Lembrar de mim"
                 }
-                button {
-                    r#type: "button",
-                    class: "switch-link",
-                    onclick: move |_| on_forgot_password.call(()),
-                    "Esqueceu sua senha?",
+                label { class: "visually-hidden", r#for: "login-password", "Senha" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconLock {} }
+                    input {
+                        id: "login-password",
+                        r#type: if show_password() { "text" } else { "password" },
+                        placeholder: "Senha",
+                        autocomplete: "current-password",
+                        value: "{password}",
+                        oninput: move |event| password.set(event.value()),
+                    }
+                    button {
+                        r#type: "button",
+                        class: "input-icon-toggle",
+                        "aria-label": if show_password() { "Ocultar senha" } else { "Mostrar senha" },
+                        onclick: move |_| show_password.set(!show_password()),
+                        IconEye { open: show_password() }
+                    }
                 }
-            }
 
-            if let Some(message) = error() {
-                p { class: "error", "{message}" }
-            }
+                div { class: "checkbox-row spread",
+                    label { class: "checkbox-label",
+                        input {
+                            r#type: "checkbox",
+                            checked: remember_me(),
+                            onchange: move |event| remember_me.set(event.checked()),
+                        }
+                        "Lembrar de mim"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "switch-link",
+                        onclick: move |_| on_forgot_password.call(()),
+                        "Esqueceu sua senha?",
+                    }
+                }
 
-            button { class: "btn-primary", disabled: is_loading(), onclick: submit,
-                "Entrar"
-                IconArrowRight {}
+                if let Some(message) = error() {
+                    p { class: "error", role: "alert", "{message}" }
+                }
+
+                button { class: "btn-primary", r#type: "submit", disabled: is_loading(),
+                    "Entrar"
+                    IconArrowRight {}
+                }
             }
 
             p { class: "switch-line",
@@ -138,7 +147,8 @@ fn MfaChallengeForm(
     let mut error = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let challenge_token = challenge_token.clone();
         let code_value = code();
@@ -161,21 +171,26 @@ fn MfaChallengeForm(
                 app? Digite em vez disso um dos seus códigos de recuperação (formato XXXX-XXXX)."
             }
 
-            div { class: "input-group",
-                input {
-                    r#type: "text",
-                    placeholder: "Código de 6 dígitos ou código de recuperação",
-                    maxlength: "9",
-                    value: "{code}",
-                    oninput: move |event| code.set(event.value()),
+            form { onsubmit: submit,
+                label { class: "visually-hidden", r#for: "mfa-code", "Código de verificação" }
+                div { class: "input-group",
+                    input {
+                        id: "mfa-code",
+                        r#type: "text",
+                        placeholder: "Código de 6 dígitos ou código de recuperação",
+                        autocomplete: "one-time-code",
+                        maxlength: "9",
+                        value: "{code}",
+                        oninput: move |event| code.set(event.value()),
+                    }
                 }
-            }
 
-            if let Some(message) = error() {
-                p { class: "error", "{message}" }
-            }
+                if let Some(message) = error() {
+                    p { class: "error", role: "alert", "{message}" }
+                }
 
-            button { class: "btn-primary", disabled: is_loading(), onclick: submit, "Verificar" }
+                button { class: "btn-primary", r#type: "submit", disabled: is_loading(), "Verificar" }
+            }
 
             p { class: "switch-line",
                 button { class: "switch-link", onclick: move |_| on_back.call(()), "Voltar ao login" }

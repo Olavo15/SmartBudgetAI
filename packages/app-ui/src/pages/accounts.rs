@@ -168,7 +168,8 @@ fn AccountCard(account: AccountResponse, on_changed: EventHandler<()>) -> Elemen
 
     let save_name = {
         let account = account.clone();
-        move |_| {
+        move |event: FormEvent| {
+            event.prevent_default();
             let api = api.clone();
             let new_name = name_draft();
             let account_id = account.id;
@@ -235,15 +236,16 @@ fn AccountCard(account: AccountResponse, on_changed: EventHandler<()>) -> Elemen
                 span { class: "account-avatar", "{initials(&account.name)}" }
                 div {
                     if is_editing() {
-                        div { class: "form-row",
+                        form { onsubmit: save_name, class: "form-row",
                             label { r#for: "account-name-{account.id}", class: "visually-hidden", "Nome da conta" }
                             input {
                                 id: "account-name-{account.id}",
                                 value: "{name_draft}",
                                 oninput: move |event| name_draft.set(event.value()),
                             }
-                            button { disabled: is_saving(), onclick: save_name, "Salvar" }
+                            button { r#type: "submit", disabled: is_saving(), "Salvar" }
                             button {
+                                r#type: "button",
                                 onclick: move |_| {
                                     name_draft.set(account.name.clone());
                                     is_editing.set(false);
@@ -282,7 +284,7 @@ fn AccountCard(account: AccountResponse, on_changed: EventHandler<()>) -> Elemen
             }
 
             if let Some(message) = error() {
-                p { class: "error", "{message}" }
+                p { class: "error", role: "alert", "{message}" }
             }
         }
     }
@@ -313,7 +315,8 @@ fn NewAccountForm(on_created: EventHandler<()>) -> Element {
 
     // A18: liga `is_loading` antes do `spawn` — um duplo clique em
     // "Adicionar" não pode criar duas contas iguais.
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         if is_loading() {
             return;
         }
@@ -360,7 +363,7 @@ fn NewAccountForm(on_created: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        div { class: "form-row",
+        form { onsubmit: submit, class: "form-row",
             label { r#for: "new-account-name", class: "visually-hidden", "Nome da conta" }
             input {
                 id: "new-account-name",
@@ -387,10 +390,10 @@ fn NewAccountForm(on_created: EventHandler<()>) -> Element {
             if let Some(parsed) = parse_brl(&initial_balance()) {
                 span { class: "field-hint", "= R$ {format_brl(parsed)}" }
             }
-            button { disabled: is_loading(), onclick: submit, "Adicionar" }
+            button { r#type: "submit", disabled: is_loading(), "Adicionar" }
         }
         if let Some(message) = error() {
-            p { class: "error", "{message}" }
+            p { class: "error", role: "alert", "{message}" }
         }
     }
 }

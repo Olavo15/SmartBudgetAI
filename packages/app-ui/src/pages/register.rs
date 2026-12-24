@@ -38,7 +38,8 @@ pub fn RegisterPage(on_login: EventHandler<()>, on_switch: EventHandler<()>) -> 
         && !name().trim().is_empty()
         && !email().trim().is_empty();
 
-    let submit = move |_| {
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
         let api = api.clone();
         let name_value = name();
         let email_value = email();
@@ -64,110 +65,124 @@ pub fn RegisterPage(on_login: EventHandler<()>, on_switch: EventHandler<()>) -> 
             h2 { class: "auth-heading", "Criar sua conta" }
             p { class: "auth-subtext", "Comece agora a usar a IA que cuida do seu dinheiro." }
 
-            div { class: "input-group",
-                span { class: "input-icon", IconPerson {} }
-                input {
-                    placeholder: "Nome completo",
-                    value: "{name}",
-                    oninput: move |event| name.set(event.value()),
+            form { onsubmit: submit,
+                label { class: "visually-hidden", r#for: "register-name", "Nome completo" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconPerson {} }
+                    input {
+                        id: "register-name",
+                        placeholder: "Nome completo",
+                        autocomplete: "name",
+                        value: "{name}",
+                        oninput: move |event| name.set(event.value()),
+                    }
                 }
-            }
-            div { class: "input-group",
-                span { class: "input-icon", IconMail {} }
-                input {
-                    r#type: "email",
-                    placeholder: "E-mail",
-                    value: "{email}",
-                    oninput: move |event| email.set(event.value()),
+                label { class: "visually-hidden", r#for: "register-email", "E-mail" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconMail {} }
+                    input {
+                        id: "register-email",
+                        r#type: "email",
+                        placeholder: "E-mail",
+                        autocomplete: "email",
+                        value: "{email}",
+                        oninput: move |event| email.set(event.value()),
+                    }
                 }
-            }
-            div { class: "input-group",
-                span { class: "input-icon", IconLock {} }
-                input {
-                    r#type: if show_password() { "text" } else { "password" },
-                    placeholder: "Senha",
-                    value: "{password}",
-                    oninput: move |event| password.set(event.value()),
-                }
-                button {
-                    r#type: "button",
-                    class: "input-icon-toggle",
-                    "aria-label": if show_password() { "Ocultar senha" } else { "Mostrar senha" },
-                    onclick: move |_| show_password.set(!show_password()),
-                    IconEye { open: show_password() }
-                }
-            }
-            div { class: "input-group",
-                span { class: "input-icon", IconLock {} }
-                input {
-                    r#type: if show_confirm() { "text" } else { "password" },
-                    placeholder: "Confirmar senha",
-                    value: "{confirm_password}",
-                    oninput: move |event| confirm_password.set(event.value()),
-                }
-                button {
-                    r#type: "button",
-                    class: "input-icon-toggle",
-                    "aria-label": if show_confirm() { "Ocultar confirmação de senha" } else { "Mostrar confirmação de senha" },
-                    onclick: move |_| show_confirm.set(!show_confirm()),
-                    IconEye { open: show_confirm() }
-                }
-            }
-            if !confirm_password().is_empty() && !passwords_match {
-                p { class: "error", "As senhas não coincidem." }
-            }
-
-            div { class: "password-checklist",
-                RequirementRow { satisfied: has_min_length, text: "Pelo menos 8 caracteres".to_string() }
-                RequirementRow { satisfied: has_uppercase, text: "Uma letra maiúscula".to_string() }
-                RequirementRow { satisfied: has_digit, text: "Um número".to_string() }
-                RequirementRow {
-                    satisfied: has_special,
-                    text: "Um caractere especial (ex.: @, #, $)".to_string(),
-                }
-            }
-
-            label { class: "checkbox-row terms-row",
-                input {
-                    r#type: "checkbox",
-                    checked: accepted_terms(),
-                    onchange: move |event| accepted_terms.set(event.checked()),
-                }
-                span {
-                    "Li e concordo com os "
+                label { class: "visually-hidden", r#for: "register-password", "Senha" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconLock {} }
+                    input {
+                        id: "register-password",
+                        r#type: if show_password() { "text" } else { "password" },
+                        placeholder: "Senha",
+                        autocomplete: "new-password",
+                        value: "{password}",
+                        oninput: move |event| password.set(event.value()),
+                    }
                     button {
                         r#type: "button",
-                        class: "switch-link inline-link",
-                        onclick: move |event| {
-                            event.stop_propagation();
-                            show_legal.set(true);
-                        },
-                        "Termos de Uso",
+                        class: "input-icon-toggle",
+                        "aria-label": if show_password() { "Ocultar senha" } else { "Mostrar senha" },
+                        onclick: move |_| show_password.set(!show_password()),
+                        IconEye { open: show_password() }
                     }
-                    " e a "
+                }
+                label { class: "visually-hidden", r#for: "register-confirm-password", "Confirmar senha" }
+                div { class: "input-group",
+                    span { class: "input-icon", IconLock {} }
+                    input {
+                        id: "register-confirm-password",
+                        r#type: if show_confirm() { "text" } else { "password" },
+                        placeholder: "Confirmar senha",
+                        autocomplete: "new-password",
+                        value: "{confirm_password}",
+                        oninput: move |event| confirm_password.set(event.value()),
+                    }
                     button {
                         r#type: "button",
-                        class: "switch-link inline-link",
-                        onclick: move |event| {
-                            event.stop_propagation();
-                            show_legal.set(true);
-                        },
-                        "Política de Privacidade",
+                        class: "input-icon-toggle",
+                        "aria-label": if show_confirm() { "Ocultar confirmação de senha" } else { "Mostrar confirmação de senha" },
+                        onclick: move |_| show_confirm.set(!show_confirm()),
+                        IconEye { open: show_confirm() }
                     }
-                    "."
                 }
-            }
+                if !confirm_password().is_empty() && !passwords_match {
+                    p { class: "error", role: "alert", "As senhas não coincidem." }
+                }
 
-            if let Some(message) = error() {
-                p { class: "error", "{message}" }
-            }
+                div { class: "password-checklist",
+                    RequirementRow { satisfied: has_min_length, text: "Pelo menos 8 caracteres".to_string() }
+                    RequirementRow { satisfied: has_uppercase, text: "Uma letra maiúscula".to_string() }
+                    RequirementRow { satisfied: has_digit, text: "Um número".to_string() }
+                    RequirementRow {
+                        satisfied: has_special,
+                        text: "Um caractere especial (ex.: @, #, $)".to_string(),
+                    }
+                }
 
-            button {
-                class: "btn-primary",
-                disabled: !can_submit || is_loading(),
-                onclick: submit,
-                IconPersonPlus {}
-                "Criar conta"
+                label { class: "checkbox-row terms-row",
+                    input {
+                        r#type: "checkbox",
+                        checked: accepted_terms(),
+                        onchange: move |event| accepted_terms.set(event.checked()),
+                    }
+                    span {
+                        "Li e concordo com os "
+                        button {
+                            r#type: "button",
+                            class: "switch-link inline-link",
+                            onclick: move |event| {
+                                event.stop_propagation();
+                                show_legal.set(true);
+                            },
+                            "Termos de Uso",
+                        }
+                        " e a "
+                        button {
+                            r#type: "button",
+                            class: "switch-link inline-link",
+                            onclick: move |event| {
+                                event.stop_propagation();
+                                show_legal.set(true);
+                            },
+                            "Política de Privacidade",
+                        }
+                        "."
+                    }
+                }
+
+                if let Some(message) = error() {
+                    p { class: "error", role: "alert", "{message}" }
+                }
+
+                button {
+                    class: "btn-primary",
+                    r#type: "submit",
+                    disabled: !can_submit || is_loading(),
+                    IconPersonPlus {}
+                    "Criar conta"
+                }
             }
 
             p { class: "switch-line",
