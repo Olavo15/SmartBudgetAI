@@ -3,11 +3,15 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, InvalidCredentialError, SessionExpiredError, UnauthorizedError
+from app.database.base import utcnow
 from app.modules.accounts.domain import AccountType
 from app.modules.accounts.service import LedgerService
+from app.modules.identity.models import MfaChallenge, PasswordResetToken, UserSession
+from app.modules.identity.repository import MfaChallengeRepository, PasswordResetRepository, SessionRepository
 from app.modules.identity.service import IdentityService
 from app.modules.transactions.domain import CategoryKind
 from app.modules.transactions.service import TransactionService
@@ -294,3 +298,47 @@ async def test_revoke_all_sessions_invalidates_every_device(db_session: AsyncSes
         await service.get_current_user(token_a)
     with pytest.raises(SessionExpiredError):
         await service.get_current_user(token_b)
+
+
+@pytest.mark.asyncio
+async def test_delete_expired_auth_records_keeps_valid_ones(db_session: AsyncSession):
+    """D10: sessões, desafios de MFA e tokens de reset vencidos/consumidos
+    só deixavam de ser aceitos, nunca eram removidos do banco."""
+    service = IdentityService(db_session)
+    user = await service.register("limpeza@example.com", "s3nha-forte", "Teste")
+    now = utcnow()
+    before = now - datetime.timedelta(days=7)
+
+    live_token = await service.issue_session(user)
+    db_session.add(
+        UserSession(user_id=user.id, token_hash="expirada", expires_at=now - datetime.timedelta(days=10))
+    )
+    db_session.add(
+        MfaChallenge(user_id=user.id, challenge_token_hash="desafio-vivo", expires_at=now + datetime.timedelta(minutes=5))
+    )
+    db_session.add(
+        MfaChallenge(user_id=user.id, challenge_token_hash="desafio-vencido", expires_at=now - datetime.timedelta(days=10))
+    )
+    db_session.add(
+        PasswordResetToken(user_id=user.id, token_hash="reset-vivo", expires_at=now + datetime.timedelta(minutes=5))
+    )
+    db_session.add(
+        PasswordResetToken(user_id=user.id, token_hash="reset-vencido", expires_at=now - datetime.timedelta(days=10))
+    )
+    await db_session.flush()
+
+    sessions_deleted = await SessionRepository(db_session).delete_expired(before)
+    challenges_deleted = await MfaChallengeRepository(db_session).delete_expired(before)
+    reset_tokens_deleted = await PasswordResetRepository(db_session).delete_expired(before)
+    await db_session.flush()
+
+    assert sessions_deleted == 1
+    assert challenges_deleted == 1
+    assert reset_tokens_deleted == 1
+    await service.get_current_user(live_token)
+    remaining_challenge = (
+        await db_session.execute(select(MfaChallenge.challenge_token_hash))
+    ).scalars().all()
+    assert remaining_challenge == ["desafio-vivo"]
+    remaining_reset = (await db_session.execute(select(PasswordResetToken.token_hash))).scalars().all()
+    assert remaining_reset == ["reset-vivo"]
