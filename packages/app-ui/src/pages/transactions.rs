@@ -169,15 +169,15 @@ fn TransactionsSummary(transactions: Vec<TransactionResponse>) -> Element {
         div { class: "summary-cards",
             div { class: "card",
                 p { class: "card-label", "Receitas" }
-                p { class: "amount positive", "+ R$ {income}" }
+                p { class: "amount positive", "+ R$ {format_brl(income)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Despesas" }
-                p { class: "amount negative", "– R$ {expense}" }
+                p { class: "amount negative", "– R$ {format_brl(expense)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Transferências" }
-                p { class: "amount", "R$ {transfers}" }
+                p { class: "amount", "R$ {format_brl(transfers)}" }
                 p { class: "hint", "Não contam como receita nem despesa" }
             }
         }
@@ -331,7 +331,7 @@ fn TransactionRow(transaction: TransactionResponse, on_changed: EventHandler<()>
                     button { class: "link", onclick: do_reconcile, "Conciliar" }
                 }
             }
-            td { "data-label": "Valor", class: "{amount_class}", "{sign} R$ {transaction.amount}" }
+            td { "data-label": "Valor", class: "{amount_class}", "{sign} R$ {format_brl(transaction.amount)}" }
             td { "data-label": "Ações",
                 if transaction.is_reconciled {
                     span { class: "hint", "Desfaça a conciliação para editar ou excluir." }

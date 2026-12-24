@@ -61,11 +61,11 @@ pub fn AccountsPage() -> Element {
                     div { class: "summary-cards",
                         div { class: "card",
                             p { class: "card-label", "Ativos" }
-                            p { class: "amount positive", "R$ {data.net_worth.asset}" }
+                            p { class: "amount positive", "R$ {format_brl(data.net_worth.asset)}" }
                         }
                         div { class: "card",
                             p { class: "card-label", "Passivos" }
-                            p { class: "amount negative", "R$ {data.net_worth.liability}" }
+                            p { class: "amount negative", "R$ {format_brl(data.net_worth.liability)}" }
                         }
                     }
                 },
@@ -103,10 +103,10 @@ fn NetWorthTrend(points: Vec<NetWorthHistoryPoint>) -> Element {
     rsx! {
         div { class: "card",
             p { class: "card-label", "Patrimônio líquido" }
-            p { class: "amount", "R$ {points.last().map(|p| p.net_worth).unwrap_or_default()}" }
+            p { class: "amount", "R$ {format_brl(points.last().map(|p| p.net_worth).unwrap_or_default())}" }
             if let Some(delta_value) = delta {
                 p { class: if delta_value >= Decimal::ZERO { "hint positive" } else { "hint negative" },
-                    {format!("{}{} no mês", if delta_value >= Decimal::ZERO { "+ R$ " } else { "- R$ " }, delta_value.abs())}
+                    {format!("{}{} no mês", if delta_value >= Decimal::ZERO { "+ R$ " } else { "- R$ " }, format_brl(delta_value.abs()))}
                 }
             }
             div { class: "cashflow-chart small",
@@ -262,7 +262,7 @@ fn AccountCard(account: AccountResponse, on_changed: EventHandler<()>) -> Elemen
             }
             p {
                 class: if balance < Decimal::ZERO { "amount negative" } else { "amount" },
-                "R$ {balance}"
+                "R$ {format_brl(balance)}"
             }
 
             if !is_editing() {

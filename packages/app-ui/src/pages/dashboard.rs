@@ -6,6 +6,7 @@ use rust_decimal::Decimal;
 
 use crate::api_state::ApiState;
 use crate::date_fmt::{month_full_pt, weekday_full_pt};
+use crate::money::format_brl;
 use crate::view::View;
 
 fn greeting(hour: u32) -> &'static str {
@@ -78,19 +79,19 @@ fn DashboardContent(
         div { class: "summary-cards",
             div { class: "card",
                 p { class: "card-label", "Patrimônio líquido" }
-                p { class: "amount", "R$ {data.net_worth.net_worth}" }
+                p { class: "amount", "R$ {format_brl(data.net_worth.net_worth)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Receitas do mês" }
-                p { class: "amount positive", "R$ {data.month_income}" }
+                p { class: "amount positive", "R$ {format_brl(data.month_income)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Despesas do mês" }
-                p { class: "amount negative", "R$ {data.month_expense}" }
+                p { class: "amount negative", "R$ {format_brl(data.month_expense)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Faturas abertas" }
-                p { class: "amount", "R$ {data.open_invoices.total}" }
+                p { class: "amount", "R$ {format_brl(data.open_invoices.total)}" }
                 p { class: "hint", "{data.open_invoices.card_count} cartão(ões) · vence {next_invoice_due}" }
             }
         }
@@ -135,7 +136,7 @@ fn DashboardContent(
                             key: "{item.id}",
                             class: if item.is_overdue { "upcoming-item overdue" } else { "upcoming-item" },
                             span { class: "upcoming-name", "{item.name}" }
-                            span { class: "upcoming-amount", "R$ {item.amount}" }
+                            span { class: "upcoming-amount", "R$ {format_brl(item.amount)}" }
                             span { class: "upcoming-date", "{item.due_date.format(\"%d/%m\")}" }
                         }
                     }
@@ -156,7 +157,7 @@ fn CashflowChart(weeks: Vec<CashflowWeek>) -> Element {
         div { class: "cashflow-chart",
             for week in weeks.iter() {
                 div { class: "cashflow-bar-wrap",
-                    span { class: "cashflow-amount", "R$ {week.amount}" }
+                    span { class: "cashflow-amount", "R$ {format_brl(week.amount)}" }
                     div {
                         class: "cashflow-bar",
                         style: "height: {bar_height(week.amount, max_amount)}%",
@@ -186,9 +187,9 @@ fn BudgetSummaryWidget(summary: MonthSummaryResponse) -> Element {
                 span { "{summary.percent_used}%" }
             }
             div { class: "budget-totals",
-                p { "Orçado: " strong { "R$ {summary.budgeted_total}" } }
-                p { "Gasto: " strong { "R$ {summary.spent_total}" } }
-                p { "Disponível: " strong { "R$ {summary.available}" } }
+                p { "Orçado: " strong { "R$ {format_brl(summary.budgeted_total)}" } }
+                p { "Gasto: " strong { "R$ {format_brl(summary.spent_total)}" } }
+                p { "Disponível: " strong { "R$ {format_brl(summary.available)}" } }
             }
         }
         if summary.categories.is_empty() {
@@ -199,7 +200,7 @@ fn BudgetSummaryWidget(summary: MonthSummaryResponse) -> Element {
                     div { class: "budget-category-row",
                         div { class: "budget-category-label",
                             span { "{category.category_name}" }
-                            span { "R$ {category.spent} / {category.budgeted_amount}" }
+                            span { "R$ {format_brl(category.spent)} / {format_brl(category.budgeted_amount)}" }
                         }
                         div { class: "progress-track",
                             div {
@@ -213,11 +214,11 @@ fn BudgetSummaryWidget(summary: MonthSummaryResponse) -> Element {
                         }
                         if category.status == app_core::types::BudgetStatus::Over {
                             p { class: "budget-warning",
-                                "{category.category_name} passou do orçamento em R$ {category.spent - category.budgeted_amount}"
+                                "{category.category_name} passou do orçamento em R$ {format_brl(category.spent - category.budgeted_amount)}"
                             }
                         } else if category.status == app_core::types::BudgetStatus::Warning {
                             p { class: "budget-warning",
-                                "Perto do limite: faltam R$ {category.budgeted_amount - category.spent}"
+                                "Perto do limite: faltam R$ {format_brl(category.budgeted_amount - category.spent)}"
                             }
                         }
                     }

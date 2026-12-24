@@ -413,11 +413,11 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
             }
             if let Some(invoice) = &overview.current_invoice {
                 p { class: "hint", "Fatura atual · fecha {invoice.closing_date.format(\"%d/%m\")}" }
-                p { class: "amount", "R$ {overview.current_invoice_outstanding}" }
+                p { class: "amount", "R$ {format_brl(overview.current_invoice_outstanding)}" }
             } else {
                 p { class: "hint", "Sem fatura em aberto" }
             }
-            p { class: "hint", "Limite disponível R$ {overview.available_limit} de R$ {card.credit_limit}" }
+            p { class: "hint", "Limite disponível R$ {format_brl(overview.available_limit)} de R$ {format_brl(card.credit_limit)}" }
             div { class: "progress-track",
                 div { class: "progress-fill ok", style: "width: {limit_used_pct}%" }
             }
@@ -432,11 +432,11 @@ fn CardOverviewView(overview: CardOverviewResponse, refresh_token: u32, on_chang
             }
             div { class: "card",
                 p { class: "card-label", "Parcelas futuras" }
-                p { class: "amount", "R$ {overview.future_installments_total}" }
+                p { class: "amount", "R$ {format_brl(overview.future_installments_total)}" }
             }
             div { class: "card",
                 p { class: "card-label", "Próxima fatura" }
-                p { class: "amount", "R$ {overview.next_invoice_total}" }
+                p { class: "amount", "R$ {format_brl(overview.next_invoice_total)}" }
             }
         }
 
@@ -645,7 +645,7 @@ fn InstallmentRow(item: CardInstallmentResponse) -> Element {
                 " · Parcela "
                 "{item.installment_number}"
             }
-            span { class: "upcoming-amount", "R$ {item.amount}" }
+            span { class: "upcoming-amount", "R$ {format_brl(item.amount)}" }
         }
     }
 }

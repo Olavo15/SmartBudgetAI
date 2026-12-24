@@ -156,9 +156,9 @@ fn BudgetSummary(summary: MonthSummaryResponse) -> Element {
                 span { "{summary.percent_used}%" }
             }
             div { class: "budget-totals",
-                p { "Orçado: " strong { "R$ {summary.budgeted_total}" } }
-                p { "Gasto: " strong { "R$ {summary.spent_total}" } }
-                p { "Disponível: " strong { "R$ {summary.available}" } }
+                p { "Orçado: " strong { "R$ {format_brl(summary.budgeted_total)}" } }
+                p { "Gasto: " strong { "R$ {format_brl(summary.spent_total)}" } }
+                p { "Disponível: " strong { "R$ {format_brl(summary.available)}" } }
             }
         }
         div { class: "budget-categories",
@@ -166,7 +166,7 @@ fn BudgetSummary(summary: MonthSummaryResponse) -> Element {
                 div { class: "budget-category-row",
                     div { class: "budget-category-label",
                         span { "{category.category_name}" }
-                        span { "R$ {category.spent} / {category.budgeted_amount}" }
+                        span { "R$ {format_brl(category.spent)} / {format_brl(category.budgeted_amount)}" }
                     }
                     div { class: "progress-track",
                         div {
@@ -180,11 +180,11 @@ fn BudgetSummary(summary: MonthSummaryResponse) -> Element {
                     }
                     if category.status == BudgetStatus::Over {
                         p { class: "budget-warning",
-                            "{category.category_name} passou do orçamento em R$ {category.spent - category.budgeted_amount}"
+                            "{category.category_name} passou do orçamento em R$ {format_brl(category.spent - category.budgeted_amount)}"
                         }
                     } else if category.status == BudgetStatus::Warning {
                         p { class: "budget-warning",
-                            "Perto do limite: faltam R$ {category.budgeted_amount - category.spent}"
+                            "Perto do limite: faltam R$ {format_brl(category.budgeted_amount - category.spent)}"
                         }
                     }
                 }
@@ -336,7 +336,7 @@ fn GoalCard(goal: GoalResponse, on_contributed: EventHandler<()>) -> Element {
         div { class: "card goal-card",
             div { class: "budget-category-label",
                 span { "{goal.name}" }
-                span { "R$ {goal.current_amount} / {goal.target_amount}" }
+                span { "R$ {format_brl(goal.current_amount)} / {format_brl(goal.target_amount)}" }
             }
             div { class: "progress-track",
                 div { class: "progress-fill ok", style: "width: {progress_width(goal.current_amount, goal.target_amount)}%" }

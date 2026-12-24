@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 
 use crate::api_state::ApiState;
 use crate::date_fmt::month_short_pt;
+use crate::money::format_brl;
 
 #[component]
 pub fn ReportsPage() -> Element {
@@ -200,11 +201,11 @@ fn ForecastAccuracyRow(item: ForecastAccuracyResponse) -> Element {
             div { class: "budget-category-label",
                 span { "{month_short_pt(item.horizon_month.month())}" }
                 span {
-                    "Receita: R$ {item.predicted_income.map(|v| v.to_string()).unwrap_or_else(|| \"—\".to_string())} previsto / R$ {item.actual_income} real"
+                    "Receita: R$ {item.predicted_income.map(format_brl).unwrap_or_else(|| \"—\".to_string())} previsto / R$ {format_brl(item.actual_income)} real"
                 }
             }
             p { class: "hint",
-                "Despesa: R$ {item.predicted_expense.map(|v| v.to_string()).unwrap_or_else(|| \"—\".to_string())} previsto / R$ {item.actual_expense} real"
+                "Despesa: R$ {item.predicted_expense.map(format_brl).unwrap_or_else(|| \"—\".to_string())} previsto / R$ {format_brl(item.actual_expense)} real"
                 if let Some(error) = item.income_error_pct {
                     " · erro na receita: {error}%"
                 }
@@ -312,7 +313,7 @@ fn CategoryBar(category: CategorySpend, max: Decimal) -> Element {
         div { class: "budget-category-row",
             div { class: "budget-category-label",
                 span { "{category.category}" }
-                span { "R$ {category.amount}" }
+                span { "R$ {format_brl(category.amount)}" }
             }
             div { class: "progress-track",
                 div { class: "progress-fill ok", style: "width: {width}%" }
@@ -357,22 +358,22 @@ fn ForecastCard(forecast: MonthForecastResponse) -> Element {
                 if let Some(income) = &forecast.income {
                     div { class: "card",
                         p { class: "card-label", "Receita prevista" }
-                        p { class: "amount positive", "R$ {income.expected}" }
-                        p { class: "hint", "Entre R$ {income.lower} e R$ {income.upper}" }
+                        p { class: "amount positive", "R$ {format_brl(income.expected)}" }
+                        p { class: "hint", "Entre R$ {format_brl(income.lower)} e R$ {format_brl(income.upper)}" }
                     }
                 }
                 if let Some(expense) = &forecast.expense {
                     div { class: "card",
                         p { class: "card-label", "Despesa prevista" }
-                        p { class: "amount negative", "R$ {expense.expected}" }
-                        p { class: "hint", "Entre R$ {expense.lower} e R$ {expense.upper}" }
+                        p { class: "amount negative", "R$ {format_brl(expense.expected)}" }
+                        p { class: "hint", "Entre R$ {format_brl(expense.lower)} e R$ {format_brl(expense.upper)}" }
                     }
                 }
                 if let Some(net_worth) = &forecast.projected_net_worth {
                     div { class: "card",
                         p { class: "card-label", "Patrimônio projetado" }
-                        p { class: "amount", "R$ {net_worth.expected}" }
-                        p { class: "hint", "Entre R$ {net_worth.lower} e R$ {net_worth.upper}" }
+                        p { class: "amount", "R$ {format_brl(net_worth.expected)}" }
+                        p { class: "hint", "Entre R$ {format_brl(net_worth.lower)} e R$ {format_brl(net_worth.upper)}" }
                     }
                 }
             }
@@ -395,7 +396,7 @@ fn HabitRow(habit: CategoryHabitResponse) -> Element {
         div { class: "budget-category-row",
             div { class: "budget-category-label",
                 span { "{habit.category_name}" }
-                span { "R$ {habit.current_month_amount} (média R$ {habit.average_amount})" }
+                span { "R$ {format_brl(habit.current_month_amount)} (média R$ {format_brl(habit.average_amount)})" }
             }
             p { class: "{trend_class}", "{trend_label}" }
         }
@@ -408,7 +409,7 @@ fn RecurringPatternCard(pattern: RecurringPatternResponse) -> Element {
         div { class: "card goal-card",
             div { class: "budget-category-label",
                 span { "{pattern.description}" }
-                span { "R$ {pattern.average_amount}" }
+                span { "R$ {format_brl(pattern.average_amount)}" }
             }
             p { class: "hint",
                 "{pattern.occurrences} ocorrências, normalmente por volta do dia {pattern.typical_day_of_month}"

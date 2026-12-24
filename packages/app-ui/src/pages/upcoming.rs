@@ -292,7 +292,7 @@ fn ObligationsSection(
     }
 
     rsx! {
-        p { class: "hint", "R$ {total} a pagar nos próximos 15 dias" }
+        p { class: "hint", "R$ {format_brl(total)} a pagar nos próximos 15 dias" }
         div { class: "date-strip",
             for day in days.iter() {
                 DateChip { day: *day, is_today: *day == today, has_due: pending.iter().any(|o| o.due_date == *day) }
@@ -417,7 +417,7 @@ fn ObligationRow(
     rsx! {
         li { class: if obligation.status == ObligationStatus::Overdue { "upcoming-item overdue" } else { "upcoming-item" },
             span { class: "upcoming-name", "{obligation.name}" }
-            span { class: "upcoming-amount", "R$ {obligation.amount}" }
+            span { class: "upcoming-amount", "R$ {format_brl(obligation.amount)}" }
             span { class: "upcoming-date", "{status_label}" }
             if is_paying_open() {
                 label { class: "visually-hidden", r#for: "pay-obligation-source-{obligation.id}", "Pago com" }
@@ -444,7 +444,7 @@ fn ObligationRow(
                     "Voltar",
                 }
             } else if confirming_cancel() {
-                span { class: "hint", "Cancelar \"{obligation.name}\" (R$ {obligation.amount})?" }
+                span { class: "hint", "Cancelar \"{obligation.name}\" (R$ {format_brl(obligation.amount)})?" }
                 button {
                     class: "link error",
                     disabled: is_canceling(),
@@ -701,7 +701,7 @@ fn DebtCardInner(
         div { class: "card goal-card",
             div { class: "budget-category-label",
                 span { "{debt.name}" }
-                span { "R$ {outstanding}" }
+                span { "R$ {format_brl(outstanding)}" }
             }
             div { class: "progress-track",
                 div { class: "progress-fill ok", style: "width: {progress}%" }
@@ -782,7 +782,7 @@ fn DebtInstallmentPayRow(
     rsx! {
         div { class: "form-row",
             span { class: "hint",
-                "Parcela {installment.installment_number} · vence {installment.due_date.format(\"%d/%m\")} · R$ {total_due}"
+                "Parcela {installment.installment_number} · vence {installment.due_date.format(\"%d/%m\")} · R$ {format_brl(total_due)}"
             }
             if is_paying_open() {
                 select {
