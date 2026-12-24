@@ -280,7 +280,7 @@ SmartBudgetAI/
 └── docker-compose.yml       # Postgres + Redis (dev)
 ```
 
-`smartai-engine/` (pacote Python separado da proposta original) **não foi usado** — o SmartAI Engine foi integrado diretamente como módulos de `backend/app/modules/`, mais simples de operar como monólito. `infrastructure/` contém só um README placeholder.
+O pacote Python separado `smartai-engine/` (proposta original) nunca chegou a ser usado e foi removido (D10) — o SmartAI Engine foi integrado diretamente como módulos de `backend/app/modules/`, mais simples de operar como monólito. `infrastructure/` contém só um README placeholder.
 
 ## 11. Testes e critérios de qualidade (como implementado)
 

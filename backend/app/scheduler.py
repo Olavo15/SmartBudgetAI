@@ -2,7 +2,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -12,12 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rls_context import set_rls_user
 from app.database.session import async_session_factory, engine
 from app.modules.evaluation.service import EvaluationService
-from app.modules.identity.repository import UserRepository
+from app.modules.identity.repository import MfaChallengeRepository, PasswordResetRepository, SessionRepository, UserRepository
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.notifications.service import NotificationService
 from app.modules.obligations.service import ObligationService
 
 logger = logging.getLogger(__name__)
+
+# D10: margem de retenção antes de apagar um registro de autenticação já
+# vencido/consumido — curta o bastante para não deixar as tabelas crescerem
+# para sempre, mas evita apagar algo da mesma janela em que ainda poderia
+# interessar a uma investigação de incidente de segurança em curso.
+_AUTH_RECORDS_RETENTION = timedelta(days=7)
 
 # B11: horizonte de geração das "Contas a pagar (mensal)" — rodando todo dia,
 # 35 dias (um pouco mais que um mês) garante que a próxima ocorrência de
@@ -126,6 +132,34 @@ async def run_knowledge_refresh_job() -> None:
                 logger.exception("Falha ao atualizar indicadores econômicos do Banco Central.")
 
 
+async def run_auth_cleanup_job() -> None:
+    """D10: sessões, desafios de MFA e tokens de reset vencidos/consumidos
+    só deixavam de ser ACEITOS — nunca eram removidos do banco. Roda uma
+    única vez (não por usuário): estas tabelas não têm RLS de propósito
+    (são consultadas pelo hash do token antes de sabermos quem é o usuário
+    atual — ver os docstrings dos modelos em identity/models.py)."""
+    async with _job_lock("auth-records-cleanup") as acquired:
+        if not acquired:
+            logger.warning("Job 'auth-records-cleanup' já está rodando em outra réplica; pulando esta execução.")
+            return
+        before = datetime.now(timezone.utc) - _AUTH_RECORDS_RETENTION
+        async with async_session_factory() as session:
+            try:
+                sessions_deleted = await SessionRepository(session).delete_expired(before)
+                challenges_deleted = await MfaChallengeRepository(session).delete_expired(before)
+                reset_tokens_deleted = await PasswordResetRepository(session).delete_expired(before)
+                await session.commit()
+                logger.info(
+                    "Limpeza de registros de autenticação: %d sessões, %d desafios de MFA, %d tokens de reset.",
+                    sessions_deleted,
+                    challenges_deleted,
+                    reset_tokens_deleted,
+                )
+            except Exception:
+                await session.rollback()
+                logger.exception("Falha ao limpar registros de autenticação vencidos.")
+
+
 def create_scheduler() -> AsyncIOScheduler:
     """Agendador em processo (sem infraestrutura externa) para os tiers
     diário/semanal/mensal do Proactive Engine e a coleta agendada de
@@ -150,6 +184,12 @@ def create_scheduler() -> AsyncIOScheduler:
         run_knowledge_refresh_job,
         CronTrigger(hour=5, minute=0, timezone="UTC"),
         id="knowledge-refresh",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_auth_cleanup_job,
+        CronTrigger(hour=4, minute=0, timezone="UTC"),
+        id="auth-records-cleanup",
         replace_existing=True,
     )
     return scheduler

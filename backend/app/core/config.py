@@ -38,7 +38,6 @@ class Settings(BaseSettings):
     # permitindo rotacionar sem apagão: mantém a chave antiga na lista até
     # todo segredo existente ser re-cifrado com a nova.
     mfa_encryption_keys: list[str] = []
-    access_token_expire_minutes: int = 15
     session_expire_days: int = 30
     environment: str = "development"
     # Fail-safe deliberado: expor o token de reset de senha na resposta da

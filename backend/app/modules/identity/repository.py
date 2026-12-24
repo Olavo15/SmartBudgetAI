@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,6 +71,20 @@ class SessionRepository:
         )
         for user_session in result.scalars().all():
             user_session.revoked_at = revoked_at
+
+    async def delete_expired(self, before: datetime) -> int:
+        """D10: sessões vencidas (ou revogadas há tempo) só deixavam de ser
+        ACEITAS — nunca eram removidas do banco, crescendo para sempre. Usa
+        `before` (não `now()`) tanto para o prazo natural de expiração
+        quanto para a revogação, com a mesma margem de retenção, para não
+        apagar uma sessão revogada agora mesmo (ex.: por `/auth/logout`)
+        antes de qualquer janela de auditoria curta ter passado."""
+        result = await self._session.execute(
+            delete(UserSession).where(
+                or_(UserSession.expires_at < before, UserSession.revoked_at < before)
+            )
+        )
+        return result.rowcount or 0
 
 
 class MfaUsedCodeRepository:
@@ -190,6 +204,16 @@ class PasswordResetRepository:
             .values(consumed_at=now)
         )
 
+    async def delete_expired(self, before: datetime) -> int:
+        """D10: mesma razão de `SessionRepository.delete_expired` — tokens de
+        reset vencidos (ou já consumidos) nunca eram removidos do banco."""
+        result = await self._session.execute(
+            delete(PasswordResetToken).where(
+                or_(PasswordResetToken.expires_at < before, PasswordResetToken.consumed_at < before)
+            )
+        )
+        return result.rowcount or 0
+
 
 class MfaChallengeRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -218,3 +242,13 @@ class MfaChallengeRepository:
         if challenge.attempts >= max_attempts:
             challenge.consumed_at = now
         await self._session.commit()
+
+    async def delete_expired(self, before: datetime) -> int:
+        """D10: mesma razão de `SessionRepository.delete_expired` — desafios
+        de MFA vencidos (ou já consumidos) nunca eram removidos do banco."""
+        result = await self._session.execute(
+            delete(MfaChallenge).where(
+                or_(MfaChallenge.expires_at < before, MfaChallenge.consumed_at < before)
+            )
+        )
+        return result.rowcount or 0

@@ -41,15 +41,15 @@ Isto é uma **proposta de mapeamento**, não uma decisão jurídica validada:
 | Confirmação da existência de tratamento | ❌ Não há endpoint; o usuário autenticado só vê os dados através das telas normais do produto |
 | Acesso aos dados | 🟡 Parcial — o usuário vê seus dados pelas telas do app, mas não há um export estruturado único |
 | Correção de dados incompletos/incorretos | 🟡 Parcial — editável onde a tela permite (ex.: categorias, contas); não há edição de todos os campos (ex.: e-mail/nome do perfil) |
-| Anonimização, bloqueio ou eliminação de dados desnecessários/excessivos | ❌ Não implementado |
-| Portabilidade a outro fornecedor | ❌ Não implementado — não existe endpoint de exportação |
-| Eliminação dos dados tratados com consentimento | ❌ **Não existe endpoint de exclusão de conta.** `DELETE /memory/facts/{id}` é o único endpoint de exclusão de dado pessoal que existe hoje no sistema inteiro. |
+| Anonimização, bloqueio ou eliminação de dados desnecessários/excessivos | 🟡 Parcial — `DELETE /auth/me` apaga a conta; não há anonimização seletiva de campos isolados |
+| Portabilidade a outro fornecedor | 🟡 Parcial — `GET /auth/me/export` devolve os dados em JSON; não há um formato padronizado validado com advogado |
+| Eliminação dos dados tratados com consentimento | ✅ `DELETE /auth/me` (senha e, se ativo, código de MFA) remove a conta. `DELETE /memory/facts/{id}` continua existindo para apagar um fato isolado da memória do SmartAI |
 | Informação sobre compartilhamento com terceiros | ✅ Trivial — hoje não há nenhum compartilhamento (ver seção 1) |
 | Informação sobre a possibilidade de não fornecer consentimento | ❌ Não há fluxo de consentimento granular; só o cadastro (tudo ou nada) |
 | Revogação do consentimento | ❌ Decorre do ponto anterior — sem consentimento granular, não há o que revogar seletivamente |
 | Revisão de decisões automatizadas (Art. 20) | ❌ Não implementado — `behavior`/`predictions` geram recomendações sem um mecanismo formal de contestação/revisão humana |
 
-**Isto é o maior gap prático deste documento:** o produto não tem hoje nenhum jeito do usuário apagar a própria conta ou exportar os próprios dados. Antes de operar com usuários reais, pelo menos "eliminação de dados" (idealmente via exclusão de conta) precisa existir — é o direito mais básico e mais provável de ser cobrado por um usuário ou pela ANPD.
+**Atualização:** `DELETE /auth/me` (exclusão de conta) e `GET /auth/me/export` (exportação) já existem. O gap que permanece é jurídico, não técnico: o formato do export e o texto de confirmação de exclusão ainda não foram validados por advogado, e não há anonimização granular (ex.: apagar só o histórico de conversas do SmartAI mantendo a conta).
 
 ## 5. Decisões automatizadas e perfilamento (Art. 20)
 
@@ -62,16 +62,16 @@ Nenhuma dessas decisões hoje **nega acesso a algo** ou tem efeito jurídico/fin
 Política proposta (a validar):
 
 - **Dados de conta ativa:** retidos enquanto a conta existir — sem expiração automática hoje.
-- **Sessões (`user_sessions`) e desafios de MFA (`mfa_challenges`):** já têm expiração técnica própria (`session_expire_days`, 5 minutos para desafios de MFA) — registros expirados continuam no banco até serem fisicamente removidos (não há rotina de limpeza automática de sessões expiradas/revogadas hoje — só deixam de ser aceitas).
+- **Sessões (`user_sessions`), desafios de MFA (`mfa_challenges`) e tokens de reset de senha (`password_reset_tokens`):** já têm expiração técnica própria (`session_expire_days`, 5 minutos para desafios de MFA). Um job diário (`run_auth_cleanup_job`, `backend/app/scheduler.py`) remove fisicamente os registros vencidos/consumidos há mais de 7 dias — a janela de 7 dias existe para não apagar algo relevante a uma investigação de incidente em curso.
 - **Após exclusão de conta (quando essa funcionalidade existir):** proposta de anonimizar ou apagar os dados pessoais identificáveis em até 30 dias, mantendo apenas o necessário para obrigações legais eventuais (ex.: se algum dado tiver relevância fiscal/contábil — precisa de confirmação jurídica se isso se aplica a um app de uso pessoal, sem CNPJ do usuário envolvido).
 - **Backups (`backend/scripts/backup_db.sh`):** retém por padrão os últimos 14 backups (`BACKUP_KEEP_LAST`). Um dado pessoal apagado do banco principal **continua existindo nos backups já feitos** até eles rotacionarem — isso precisa ser comunicado ao titular como uma limitação técnica normal (prática de mercado), não ocultado.
 
 ## 7. O que falta para isto deixar de ser rascunho
 
 1. **Revisão por advogado especializado em LGPD** de todo este documento — prioridade máxima, nada abaixo substitui isso.
-2. **Termos de Uso e Política de Privacidade** formais e versionados, linkados no cadastro (`RegisterPage` hoje já tem os links "Termos de Uso"/"Política de Privacidade", mas marcados como placeholder "Ainda não implementado" — ver `packages/app-ui/src/pages/register.rs`).
-3. **Endpoint de exclusão de conta** (o gap mais crítico, seção 4).
-4. **Endpoint de exportação de dados** (portabilidade).
+2. **Termos de Uso e Política de Privacidade** formais e versionados, com `terms_version`/`terms_accepted_at` gravados no cadastro.
+3. ~~Endpoint de exclusão de conta~~ — feito (`DELETE /auth/me`); falta só a validação jurídica do texto de confirmação.
+4. ~~Endpoint de exportação de dados~~ — feito (`GET /auth/me/export`); falta validar o formato com advogado.
 5. **Designação de um Encarregado (DPO)** — contato formal para o titular exercer seus direitos (Art. 41).
 6. Avaliar se `behavior`/`predictions` precisam de consentimento específico separado do cadastro geral (seção 3).
 7. Processo formal de resposta a incidente de segurança (ver seção 8).
