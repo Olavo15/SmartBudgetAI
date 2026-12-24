@@ -1,6 +1,7 @@
 import uuid
+from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,11 +21,22 @@ class PaymentRepository:
         )
         return result.scalar_one_or_none()
 
-    async def list_for_user(self, user_id: uuid.UUID) -> list[Payment]:
-        result = await self._session.execute(
+    async def list_for_user(
+        self, user_id: uuid.UUID, before: tuple[date, uuid.UUID] | None = None, limit: int | None = None
+    ) -> list[Payment]:
+        """D4: `before`/`limit` opcionais — paginação por keyset
+        `(paid_on, id)`, não por offset (ver app/core/pagination.py para o
+        raciocínio completo). `limit=None` preserva o comportamento antigo
+        (lista inteira) para quem ainda precisa de todo o histórico."""
+        stmt = (
             select(Payment)
             .options(selectinload(Payment.allocations))
             .where(Payment.user_id == user_id)
-            .order_by(Payment.paid_on.desc())
         )
+        if before is not None:
+            stmt = stmt.where(tuple_(Payment.paid_on, Payment.id) < tuple_(*before))
+        stmt = stmt.order_by(Payment.paid_on.desc(), Payment.id.desc())
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        result = await self._session.execute(stmt)
         return list(result.scalars().all())

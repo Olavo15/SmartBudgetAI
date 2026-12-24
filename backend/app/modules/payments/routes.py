@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ValidationAppError
+from app.core.pagination import InvalidCursorError, decode_date_cursor, encode_date_cursor
 from app.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import User
@@ -16,10 +18,22 @@ def get_payment_service(session: AsyncSession = Depends(get_db_session)) -> Paym
 
 @router.get("", response_model=list[PaymentResponse])
 async def list_payments(
+    response: Response,
+    cursor: str | None = Query(None, description="Cursor da próxima página (ver cabeçalho X-Next-Cursor)."),
+    limit: int = Query(200, ge=1, le=500),
     current_user: User = Depends(get_current_user),
     service: PaymentService = Depends(get_payment_service),
 ) -> list:
-    return await service.list_payments(current_user.id)
+    # D4: mesmo raciocínio de transactions/routes.py — paginação por
+    # keyset (paid_on, id), opcional e sem mudar o formato da resposta.
+    try:
+        before = decode_date_cursor(cursor) if cursor else None
+    except InvalidCursorError as exc:
+        raise ValidationAppError(str(exc)) from exc
+    payments = await service.list_payments(current_user.id, before=before, limit=limit)
+    if len(payments) == limit:
+        response.headers["X-Next-Cursor"] = encode_date_cursor(payments[-1].paid_on, payments[-1].id)
+    return payments
 
 
 @router.post("", response_model=PaymentResponse, status_code=201)

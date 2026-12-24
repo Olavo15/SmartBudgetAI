@@ -1,8 +1,10 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ValidationAppError
+from app.core.pagination import InvalidCursorError, decode_date_cursor, encode_date_cursor
 from app.database.session import get_db_session
 from app.modules.categorization.service import CategorizationService
 from app.modules.evaluation.service import EvaluationService
@@ -73,10 +75,27 @@ async def create_category(
 
 @router.get("/transactions", response_model=list[TransactionResponse])
 async def list_transactions(
+    response: Response,
+    cursor: str | None = Query(None, description="Cursor da próxima página (ver cabeçalho X-Next-Cursor)."),
+    limit: int = Query(200, ge=1, le=500),
     current_user: User = Depends(get_current_user),
     service: TransactionService = Depends(get_transaction_service),
 ) -> list[TransactionResponse]:
-    details = await service.list_transactions_detailed(current_user.id)
+    # D4: página ordenada pela data do gasto, não pela data de criação do
+    # registro — antes, a tela baixava o histórico inteiro de uma vez.
+    # `cursor`/`limit` são opcionais e o formato da resposta não muda
+    # (continua uma lista simples) para não quebrar nenhum cliente hoje;
+    # o cursor da PRÓXIMA página vem no cabeçalho `X-Next-Cursor` (ausente
+    # quando não há mais páginas).
+    try:
+        before = decode_date_cursor(cursor) if cursor else None
+        details, next_cursor = await service.list_transactions_detailed_page(
+            current_user.id, before=before, limit=limit
+        )
+    except InvalidCursorError as exc:
+        raise ValidationAppError(str(exc)) from exc
+    if next_cursor is not None:
+        response.headers["X-Next-Cursor"] = encode_date_cursor(*next_cursor)
     return [_transaction_response(d) for d in details]
 
 

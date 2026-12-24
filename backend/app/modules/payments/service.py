@@ -171,5 +171,7 @@ class PaymentService:
         await self._db.flush()
         return payment
 
-    async def list_payments(self, user_id: uuid.UUID) -> list[Payment]:
-        return await self._payments.list_for_user(user_id)
+    async def list_payments(
+        self, user_id: uuid.UUID, before: tuple[date, uuid.UUID] | None = None, limit: int | None = None
+    ) -> list[Payment]:
+        return await self._payments.list_for_user(user_id, before=before, limit=limit)

@@ -261,3 +261,33 @@ async def test_register_payment_rejects_non_asset_source_account(db_session: Asy
             expense.id,
             [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("1200.00"))],
         )
+
+
+@pytest.mark.asyncio
+async def test_list_payments_paginates_by_paid_on_keyset_cursor(db_session: AsyncSession):
+    """D4: list_payments baixava o histórico inteiro de uma vez — agora
+    aceita um cursor por keyset (paid_on, id), igual a transactions."""
+    user, ledger, cash = await _setup(db_session, "pay-f@example.com")
+    expense = await ledger.create_account(user.id, "Contas", AccountType.EXPENSE)
+    liability = await ledger.create_account(user.id, "Contas a pagar", AccountType.LIABILITY)
+    obligations = ObligationService(db_session)
+    payments = PaymentService(db_session)
+
+    for day in range(1, 4):
+        obligation = await obligations.create_obligation(
+            user.id, f"Conta dia {day}", Decimal("50.00"), date(2026, 11, day), expense.id, liability.id
+        )
+        await payments.register_payment(
+            user.id,
+            f"Pagamento dia {day}",
+            date(2026, 11, day),
+            cash.id,
+            [AllocationInput(PaymentTargetType.OBLIGATION, obligation.id, Decimal("50.00"))],
+        )
+
+    first_page = await payments.list_payments(user.id, limit=2)
+    assert [p.description for p in first_page] == ["Pagamento dia 3", "Pagamento dia 2"]
+
+    cursor = (first_page[-1].paid_on, first_page[-1].id)
+    second_page = await payments.list_payments(user.id, before=cursor, limit=2)
+    assert [p.description for p in second_page] == ["Pagamento dia 1"]

@@ -51,12 +51,16 @@ class ChatService:
     async def send_message(self, user_id: uuid.UUID, conversation_id: uuid.UUID, content: str) -> Message:
         conversation = await self.get_conversation(user_id, conversation_id)
 
-        all_messages = await self._messages.list_for_conversation(conversation.id)
-        # A14: só as últimas `_MAX_HISTORY_MESSAGES`, cada uma truncada a
-        # `_MAX_MESSAGE_CHARS` — ver constantes acima.
+        # D4: busca só as últimas `_MAX_HISTORY_MESSAGES` DIRETO no banco —
+        # antes, buscava a conversa INTEIRA e cortava em Python; esse SELECT
+        # crescia para sempre junto com o tamanho da conversa, mesmo só as
+        # últimas N importando para o contexto enviado ao modelo.
+        recent_messages = await self._messages.list_most_recent_for_conversation(
+            conversation.id, _MAX_HISTORY_MESSAGES
+        )
         history = [
             {"role": message.role.value, "content": message.content[:_MAX_MESSAGE_CHARS]}
-            for message in all_messages[-_MAX_HISTORY_MESSAGES:]
+            for message in recent_messages
         ]
 
         user_message = Message(conversation_id=conversation.id, role=MessageRole.USER, content=content)

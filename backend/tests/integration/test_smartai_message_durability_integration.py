@@ -114,3 +114,36 @@ async def test_history_sent_to_model_is_capped_in_count_and_length(engine: Async
     # A última mensagem antiga (a de 5000 "y"s) cai dentro da janela das 20
     # últimas — precisa ter sido truncada para exatamente 2000.
     assert any(item["content"] == "y" * 2000 for item in history)
+
+
+@pytest.mark.asyncio
+async def test_list_for_conversation_paginates_by_keyset_cursor(engine: AsyncEngine):
+    """D4: list_for_conversation baixava a conversa inteira de uma vez —
+    agora aceita um cursor por keyset (created_at, id), em ordem
+    cronológica (mais antiga primeiro, igual ao comportamento sem
+    paginação)."""
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as setup:
+        identity = IdentityService(setup)
+        user = await identity.register("smartai-page@example.com", "s3nha-forte", "Teste")
+        chat = ChatService(setup)
+        conversation = await chat.start_conversation(user.id)
+        conversation_id = conversation.id
+        for i in range(5):
+            chat._messages.add(Message(conversation_id=conversation_id, role=MessageRole.USER, content=f"msg {i}"))
+        await setup.commit()
+
+    async with session_factory() as session:
+        chat = ChatService(session)
+        first_page = await chat._messages.list_for_conversation(conversation_id, limit=2)
+        assert [m.content for m in first_page] == ["msg 0", "msg 1"]
+
+        cursor = (first_page[-1].created_at, first_page[-1].id)
+        second_page = await chat._messages.list_for_conversation(conversation_id, before=cursor, limit=2)
+        assert [m.content for m in second_page] == ["msg 2", "msg 3"]
+
+        third_page = await chat._messages.list_for_conversation(
+            conversation_id, before=(second_page[-1].created_at, second_page[-1].id), limit=2
+        )
+        assert [m.content for m in third_page] == ["msg 4"]

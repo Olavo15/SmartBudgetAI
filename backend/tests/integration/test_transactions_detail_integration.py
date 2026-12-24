@@ -83,3 +83,51 @@ async def test_list_transactions_detailed_returns_all_in_order(db_session: Async
     details = await transactions.list_transactions_detailed(user.id)
     assert len(details) == 2
     assert {d.description for d in details} == {"Salário", "iFood"}
+
+
+@pytest.mark.asyncio
+async def test_detailed_page_orders_by_occurred_on_not_created_at(db_session: AsyncSession):
+    """D4: a transação criada primeiro, mas com data de gasto mais
+    recente, precisa aparecer ANTES na lista — ordenar por created_at
+    (como antes) colocava o histórico fora de ordem para quem lança o
+    gasto de ontem (U3) depois do gasto de hoje."""
+    user, wallet, _, _, expense_account = await _setup(db_session, "detail-page-a@example.com")
+    transactions = TransactionService(db_session)
+
+    await transactions.record_expense(
+        user.id, "Lançado primeiro, data antiga", date(2026, 11, 1), Decimal("10.00"), wallet.id, expense_account.id
+    )
+    await transactions.record_expense(
+        user.id, "Lançado depois, data recente", date(2026, 11, 30), Decimal("20.00"), wallet.id, expense_account.id
+    )
+
+    details, next_cursor = await transactions.list_transactions_detailed_page(user.id)
+    assert next_cursor is None
+    assert [d.description for d in details] == ["Lançado depois, data recente", "Lançado primeiro, data antiga"]
+
+
+@pytest.mark.asyncio
+async def test_detailed_page_paginates_by_keyset_cursor(db_session: AsyncSession):
+    """D4: paginação por cursor (occurred_on, id) — cada página devolve
+    exatamente `limit` itens e um cursor para a próxima, até acabar."""
+    user, wallet, _, _, expense_account = await _setup(db_session, "detail-page-b@example.com")
+    transactions = TransactionService(db_session)
+
+    for day in range(1, 6):
+        await transactions.record_expense(
+            user.id, f"Gasto dia {day}", date(2026, 11, day), Decimal("10.00"), wallet.id, expense_account.id
+        )
+
+    page_one, cursor_one = await transactions.list_transactions_detailed_page(user.id, limit=2)
+    assert [d.description for d in page_one] == ["Gasto dia 5", "Gasto dia 4"]
+    assert cursor_one is not None
+
+    page_two, cursor_two = await transactions.list_transactions_detailed_page(user.id, before=cursor_one, limit=2)
+    assert [d.description for d in page_two] == ["Gasto dia 3", "Gasto dia 2"]
+    assert cursor_two is not None
+
+    page_three, cursor_three = await transactions.list_transactions_detailed_page(
+        user.id, before=cursor_two, limit=2
+    )
+    assert [d.description for d in page_three] == ["Gasto dia 1"]
+    assert cursor_three is None

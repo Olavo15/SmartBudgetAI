@@ -7,10 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ForbiddenError, NotFoundError, ValidationAppError
 from app.modules.accounts.domain import AccountType
+from app.modules.accounts.models import Account, JournalEntry, JournalLine
 from app.modules.accounts.service import LedgerService, PostedLine
 from app.modules.transactions.domain import InvalidTransferError, TransactionKind, validate_transfer
 from app.modules.transactions.models import Category, CategoryKind, Transaction
 from app.modules.transactions.repository import CategoryRepository, TransactionRepository
+
+# D4: tamanho de página default da tela "Transações" — generoso o bastante
+# para não mudar o que a imensa maioria dos usuários vê hoje (poucas
+# centenas de transações acumuladas), mas finito: sem isto, a consulta
+# crescia para sempre junto com o histórico do usuário.
+_DEFAULT_TRANSACTIONS_PAGE_SIZE = 200
 
 
 @dataclass(frozen=True)
@@ -210,19 +217,47 @@ class TransactionService:
         )
 
     async def list_transactions_detailed(self, user_id: uuid.UUID) -> list[TransactionDetail]:
-        """Mesmo resultado de chamar get_detail() para cada transação, mas
-        numa única query com JOIN (lançamento + linhas + contas), em vez de
-        buscar o lançamento e cada conta transação por transação."""
+        """Histórico INTEIRO, sem paginação — só para uso interno (ver
+        BehaviorService), que precisa de todas as transações para detectar
+        padrões recorrentes. A tela "Transações" usa
+        list_transactions_detailed_page."""
         rows = await self._transactions.list_with_ledger_data(user_id)
-
         order: list[uuid.UUID] = []
+        seen: set[uuid.UUID] = set()
+        for transaction, *_ in rows:
+            if transaction.id not in seen:
+                seen.add(transaction.id)
+                order.append(transaction.id)
+        return await self._build_details(rows, order)
+
+    async def list_transactions_detailed_page(
+        self,
+        user_id: uuid.UUID,
+        before: tuple[date, uuid.UUID] | None = None,
+        limit: int = _DEFAULT_TRANSACTIONS_PAGE_SIZE,
+    ) -> tuple[list[TransactionDetail], tuple[date, uuid.UUID] | None]:
+        """D4: mesmo resultado de list_transactions_detailed, mas por
+        página — ordenada pela DATA DO GASTO (`occurred_on`), não pela data
+        de criação do registro. `before` é o cursor `(occurred_on, id)`
+        devolvido pela chamada anterior (None na primeira página). Devolve
+        a página e o cursor da PRÓXIMA (None quando não há mais)."""
+        keys = await self._transactions.list_transaction_page_keys_for_user(user_id, before, limit)
+        order = [row_id for _, row_id in keys]
+        rows = await self._transactions.list_with_ledger_data_for_ids(user_id, order)
+        details = await self._build_details(rows, order)
+        next_cursor = keys[-1] if len(keys) == limit else None
+        return details, next_cursor
+
+    async def _build_details(
+        self,
+        rows: list[tuple[Transaction, JournalEntry, JournalLine, Account]],
+        order: list[uuid.UUID],
+    ) -> list[TransactionDetail]:
         by_transaction: dict[uuid.UUID, dict] = {}
         for transaction, entry, line, account in rows:
-            bucket = by_transaction.get(transaction.id)
-            if bucket is None:
-                bucket = {"transaction": transaction, "entry": entry, "lines": []}
-                by_transaction[transaction.id] = bucket
-                order.append(transaction.id)
+            bucket = by_transaction.setdefault(
+                transaction.id, {"transaction": transaction, "entry": entry, "lines": []}
+            )
             bucket["lines"].append((line, account))
 
         category_ids = [
