@@ -55,7 +55,7 @@ pub fn TutorialOverlay(on_close: EventHandler<()>) -> Element {
     let mut step = use_signal(|| 0usize);
     let last_step = STEPS.len() - 1;
 
-    let finish = move |_| {
+    let finish = move || {
         let api = api.clone();
         spawn(async move {
             let _ = api.complete_tutorial().await;
@@ -66,9 +66,24 @@ pub fn TutorialOverlay(on_close: EventHandler<()>) -> Element {
     let current = &STEPS[step()];
 
     rsx! {
-        div { class: "tutorial-overlay",
+        div {
+            class: "tutorial-overlay",
+            // U7: dialog modal de verdade para leitor de tela (antes não
+            // havia `role`/`aria-modal` nenhum) e Esc fecha o tutorial, como
+            // em qualquer modal — antes só dava para fechar clicando
+            // exatamente no "Pular"/"Vamos lá!".
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Tutorial do SmartBudget AI",
+            tabindex: "-1",
+            onmounted: move |event| { let _ = event.set_focus(true); },
+            onkeydown: move |event| {
+                if event.key() == Key::Escape {
+                    finish();
+                }
+            },
             div { class: "tutorial-card",
-                button { class: "tutorial-skip", r#type: "button", onclick: finish, "Pular" }
+                button { class: "tutorial-skip", r#type: "button", onclick: move |_| finish(), "Pular" }
 
                 img { class: "tutorial-mascot", src: ROBOT_MASCOT, alt: "Mascote SmartBudget AI" }
 
@@ -102,7 +117,7 @@ pub fn TutorialOverlay(on_close: EventHandler<()>) -> Element {
                             IconArrowRight {}
                         }
                     } else {
-                        button { class: "btn-primary", r#type: "button", onclick: finish, "Vamos lá!" }
+                        button { class: "btn-primary", r#type: "button", onclick: move |_| finish(), "Vamos lá!" }
                     }
                 }
             }

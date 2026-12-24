@@ -10,6 +10,10 @@ class NotificationKind(str, Enum):
     OVERDUE = "overdue"
     NEGATIVE_BALANCE_RISK = "negative_balance_risk"
     BUDGET_OVER = "budget_over"
+    # U7: o tutorial promete "aviso quando um orçamento está perto de
+    # estourar", mas só existia alerta para orçamento JÁ estourado
+    # (BUDGET_OVER) — nada disparava no território "perto".
+    BUDGET_NEAR = "budget_near"
     SPENDING_TREND_UP = "spending_trend_up"
     MONTH_CLOSED = "month_closed"
     GOAL_OFF_TRACK = "goal_off_track"
@@ -112,6 +116,25 @@ def budget_over_alert(
         message=(
             f"Gasto de {_format_brl(spent)} em {category_name}, "
             f"acima do orçado de {_format_brl(budgeted)} neste mês."
+        ),
+        due_date=None,
+    )
+
+
+def budget_near_alert(
+    category_id: uuid.UUID, category_name: str, month: date, spent: Decimal, budgeted: Decimal
+) -> AlertCandidate:
+    """U7: mesmo gatilho de `BudgetStatus.WARNING` (>= 90% do orçado, ver
+    `planning.domain.classify_budget`) — dispara ANTES de estourar, não
+    depois."""
+    return AlertCandidate(
+        kind=NotificationKind.BUDGET_NEAR,
+        source_type=SourceType.CATEGORY,
+        source_id=period_scoped_id("budget-near", str(category_id), month.isoformat()),
+        title=f"{category_name} está perto do orçamento",
+        message=(
+            f"Gasto de {_format_brl(spent)} em {category_name}, "
+            f"perto do orçado de {_format_brl(budgeted)} neste mês."
         ),
         due_date=None,
     )

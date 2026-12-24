@@ -12,6 +12,7 @@ fn kind_tone(kind: NotificationKind) -> &'static str {
         NotificationKind::BudgetOver | NotificationKind::SpendingTrendUp | NotificationKind::GoalOffTrack => {
             "warning"
         }
+        NotificationKind::BudgetNear => "neutral",
         NotificationKind::DueSoon => "neutral",
         NotificationKind::MonthClosed => "positive",
     }

@@ -18,6 +18,7 @@ from app.modules.notifications.domain import (
     AlertCandidate,
     DueItem,
     SourceType,
+    budget_near_alert,
     budget_over_alert,
     due_item_to_alert,
     goal_off_track_alert,
@@ -253,6 +254,19 @@ class NotificationService:
             if category_budget.status == BudgetStatus.OVER:
                 candidates.append(
                     budget_over_alert(
+                        category_budget.budget.category_id,
+                        category_budget.category_name,
+                        month_start,
+                        category_budget.spent,
+                        category_budget.budget.budgeted_amount,
+                    )
+                )
+            # U7: o tutorial promete aviso quando o orçamento está "perto de
+            # estourar" — sem isto, só existia alerta para quando já tinha
+            # estourado (acima), nunca antes.
+            elif category_budget.status == BudgetStatus.WARNING:
+                candidates.append(
+                    budget_near_alert(
                         category_budget.budget.category_id,
                         category_budget.category_name,
                         month_start,

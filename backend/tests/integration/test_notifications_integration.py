@@ -168,6 +168,31 @@ async def test_weekly_alerts_flag_over_budget_and_rising_trend(db_session: Async
 
 
 @pytest.mark.asyncio
+async def test_weekly_alerts_flag_budget_near_limit(db_session: AsyncSession):
+    """U7: o tutorial promete aviso quando o orçamento está "perto de
+    estourar" (BudgetStatus.WARNING, >= 90% do orçado) — sem BUDGET_NEAR,
+    só existia alerta para quando já tinha estourado."""
+    user, ledger, wallet, expense, liability = await _setup(db_session, "notif-near@example.com")
+    transactions = TransactionService(db_session)
+    planning = PlanningService(db_session)
+    category = await transactions.create_category(user.id, "Mercado", CategoryKind.EXPENSE)
+    today = date.today()
+    month_start = today.replace(day=1)
+
+    await planning.set_budget(user.id, category.id, month_start, Decimal("200.00"))
+    await transactions.record_expense(
+        user.id, "Compra do mês", today, Decimal("190.00"), wallet.id, expense.id, category.id
+    )
+
+    notifications = NotificationService(db_session)
+    alerts = await notifications.generate_weekly_alerts(user.id)
+
+    kinds = {a.kind for a in alerts}
+    assert NotificationKind.BUDGET_NEAR in kinds
+    assert NotificationKind.BUDGET_OVER not in kinds
+
+
+@pytest.mark.asyncio
 async def test_weekly_alerts_disabled_by_preference(db_session: AsyncSession):
     user, ledger, wallet, expense, liability = await _setup(db_session, "notif-h@example.com")
     transactions = TransactionService(db_session)

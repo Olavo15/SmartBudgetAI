@@ -288,6 +288,7 @@ pub enum NotificationKind {
     Overdue,
     NegativeBalanceRisk,
     BudgetOver,
+    BudgetNear,
     SpendingTrendUp,
     MonthClosed,
     GoalOffTrack,
