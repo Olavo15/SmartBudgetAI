@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator
+import random
+from collections.abc import AsyncGenerator, Callable
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -88,6 +89,60 @@ async def rls_session_factory(engine: AsyncEngine) -> AsyncGenerator[async_sessi
     rls_engine = create_async_engine(_test_app_database_url())
     yield async_sessionmaker(bind=rls_engine, expire_on_commit=False)
     await rls_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def asgi_client_factory(
+    engine: AsyncEngine,
+) -> AsyncGenerator[Callable[[], httpx.AsyncClient], None]:
+    """D1: fábrica de clientes HTTP de verdade (ASGI — sem subir um
+    servidor de rede) contra a app real, autenticando como a role
+    restrita por RLS. Cobre a camada que os testes com `db_session` pulam
+    de propósito: roteamento, validação Pydantic na borda, handlers de
+    exceção globais e a política de RLS de verdade (não só a checagem da
+    aplicação) — vários bugs [API] do RELATORIO_SENIOR.md só foram
+    reproduzidos testando manualmente contra o servidor, nunca pela suíte.
+
+    Cada cliente criado por esta fábrica tem um IP de cliente ASGI
+    diferente: `/auth/register`/`/auth/login` aplicam limite de taxa por
+    IP (ver app/modules/identity/routes.py) — sem isto, todo teste HTTP
+    cairia no MESMO IP sintético do transporte ASGI e um teste poderia
+    esbarrar no limite por causa de quantos testes já rodaram antes dele."""
+    from app.database.session import get_db_session
+    from app.main import app as fastapi_app
+
+    rls_engine = create_async_engine(_test_app_database_url())
+    session_factory = async_sessionmaker(bind=rls_engine, expire_on_commit=False)
+
+    async def _override_get_db_session() -> AsyncGenerator[AsyncSession, None]:
+        async with session_factory() as session:
+            yield session
+
+    fastapi_app.dependency_overrides[get_db_session] = _override_get_db_session
+    clients: list[httpx.AsyncClient] = []
+
+    def _make_client() -> httpx.AsyncClient:
+        client_ip = ".".join(str(random.randint(1, 254)) for _ in range(4))
+        transport = httpx.ASGITransport(app=fastapi_app, client=(client_ip, 12345))
+        client = httpx.AsyncClient(transport=transport, base_url="http://test")
+        clients.append(client)
+        return client
+
+    try:
+        yield _make_client
+    finally:
+        for client in clients:
+            await client.aclose()
+        fastapi_app.dependency_overrides.pop(get_db_session, None)
+        await rls_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def asgi_client(
+    asgi_client_factory: Callable[[], httpx.AsyncClient],
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """Conveniência para o caso comum (um teste, um usuário/cliente)."""
+    yield asgi_client_factory()
 
 
 @pytest_asyncio.fixture(autouse=True)
