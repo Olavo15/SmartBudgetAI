@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rls_context import set_rls_user
 from app.modules.smartai.domain import SYSTEM_PROMPT, ChatTurn, ToolInvocation
 from app.modules.smartai.llm_client import OllamaClient
 from app.modules.smartai.tools import TOOL_SCHEMAS, execute_tool
@@ -27,6 +28,14 @@ class Orchestrator:
         tool_invocations: list[ToolInvocation] = []
 
         for _ in range(MAX_TOOL_ROUNDS):
+            # A14: nenhuma consulta foi feita nesta sessão desde o commit do
+            # round anterior (ou desde o `set_rls_user` que antecede a
+            # primeira chamada, em `service.py`), então a conexão do pool já
+            # está liberada ANTES de esperar até `ollama_request_timeout_seconds`
+            # (60s) pelo modelo. Sem isto, uma transação ficava aberta — e uma
+            # conexão do pool, presa — pelos até 240s de uma conversa com 3
+            # rodadas de ferramentas, podendo esgotar o pool com poucas
+            # conversas lentas simultâneas.
             assistant_message = await self._llm.chat(messages, tools=TOOL_SCHEMAS)
             raw_tool_calls = assistant_message.get("tool_calls") or []
 
@@ -37,6 +46,11 @@ class Orchestrator:
                 )
 
             messages.append(assistant_message)
+
+            # O `SET LOCAL` da RLS não sobrevive ao commit do round anterior
+            # (vale só até o fim da transação) — refixa aqui, pouco antes do
+            # primeiro uso do banco neste round.
+            await set_rls_user(self._session, user_id)
 
             for index, call in enumerate(raw_tool_calls):
                 function = call.get("function", {})
@@ -55,6 +69,11 @@ class Orchestrator:
                 messages.append(
                     {"role": "tool", "content": json.dumps(result, ensure_ascii=False), "name": name}
                 )
+
+            # Libera a conexão antes da próxima espera pelo modelo. Todas as
+            # ferramentas em `tools.py` são somente leitura, então não há
+            # nada para perder ao fechar a transação aqui.
+            await self._session.commit()
 
         # Esgotou as rodadas de ferramentas: pede uma resposta final sem permitir nova chamada.
         final_message = await self._llm.chat(messages)

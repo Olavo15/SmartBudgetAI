@@ -26,9 +26,16 @@ async def list_notifications(
     current_user: User = Depends(get_current_user),
     service: NotificationService = Depends(get_notification_service),
 ) -> list:
-    await service.generate_alerts(current_user.id)
-    await service.generate_weekly_alerts(current_user.id)
-    notifications = await service.generate_monthly_alerts(current_user.id)
+    # A16: só o nível diário (vencimentos/atraso/saldo negativo — já barato,
+    # uma consulta agregada de saldos e as listagens de vencimento) roda a
+    # cada abertura da tela, para o usuário ver isso na hora. Os níveis
+    # semanal e mensal fazem bem mais trabalho (hábitos de consumo, resumo
+    # de orçamento do mês inteiro, projeção de metas) e já rodam sozinhos
+    # pelo job agendado (`run_weekly_job`/`run_monthly_job` em
+    # scheduler.py) — repeti-los a CADA GET /notifications, como antes,
+    # significava refazer essas consultas pesadas a cada abertura da tela,
+    # sem nenhum alerta novo para mostrar na maioria das vezes.
+    notifications = await service.generate_alerts(current_user.id)
     await db.commit()
     return notifications
 

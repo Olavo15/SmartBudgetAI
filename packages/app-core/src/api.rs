@@ -9,6 +9,14 @@ use crate::types::*;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// A14: o SmartAI pode encadear até `MAX_TOOL_ROUNDS + 1` chamadas ao
+/// modelo no servidor (ver `backend/app/modules/smartai/orchestrator.py`),
+/// cada uma com até `ollama_request_timeout_seconds` (60s por padrão) —
+/// até 240s no pior caso. Usar o `REQUEST_TIMEOUT` padrão de 15s nessa
+/// chamada específica fazia o cliente desistir e mostrar "Falha de rede"
+/// bem antes do servidor sequer terminar de pensar.
+const CHAT_REQUEST_TIMEOUT: Duration = Duration::from_secs(250);
+
 /// Cliente HTTP para a API do SmartBudget AI, compartilhado entre os
 /// alvos web (Wasm), desktop e mobile do Dioxus.
 #[derive(Clone)]
@@ -125,11 +133,19 @@ impl ApiClient {
     }
 
     async fn send<T: DeserializeOwned>(&self, builder: reqwest::RequestBuilder) -> Result<T, ApiError> {
+        self.send_with_timeout(builder, REQUEST_TIMEOUT).await
+    }
+
+    async fn send_with_timeout<T: DeserializeOwned>(
+        &self,
+        builder: reqwest::RequestBuilder,
+        timeout: Duration,
+    ) -> Result<T, ApiError> {
         let builder = match self.token() {
             Some(token) => builder.bearer_auth(token),
             None => builder,
         };
-        let builder = builder.timeout(REQUEST_TIMEOUT);
+        let builder = builder.timeout(timeout);
 
         let response = builder.send().await?;
         let status = response.status();
@@ -438,10 +454,11 @@ impl ApiClient {
         conversation_id: Uuid,
         payload: &MessageCreateRequest,
     ) -> Result<MessageResponse, ApiError> {
-        self.send(
+        self.send_with_timeout(
             self.http
                 .post(self.url(&format!("/ai/conversations/{conversation_id}/messages")))
                 .json(payload),
+            CHAT_REQUEST_TIMEOUT,
         )
         .await
     }

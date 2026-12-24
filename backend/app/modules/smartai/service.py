@@ -81,6 +81,14 @@ class ChatService:
 
         turn = await self._orchestrator.handle_message(user_id, history, content)
 
+        # A14: o orquestrador agora comita entre rodadas de ferramentas para
+        # liberar a conexão do pool enquanto aguarda o modelo (ver
+        # orchestrator.py) — o que também encerra a transação e, com ela, o
+        # `SET LOCAL` da RLS. Refixa aqui incondicionalmente, antes de gravar
+        # a resposta do assistente: é barato e correto mesmo quando o
+        # orquestrador nunca comitou (zero rodadas de ferramentas).
+        await set_rls_user(self._db, user_id)
+
         assistant_message = Message(
             conversation_id=conversation.id,
             role=MessageRole.ASSISTANT,

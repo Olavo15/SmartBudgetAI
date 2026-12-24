@@ -34,8 +34,11 @@ class PredictionService:
     async def _current_net_worth(self, user_id: uuid.UUID) -> Decimal:
         total_assets = Decimal("0")
         total_liabilities = Decimal("0")
+        # A16: uma única consulta agregada para o saldo de todas as contas,
+        # em vez de uma consulta de saldo por conta.
+        balances = await self._ledger.get_balances(user_id)
         for account in await self._ledger.list_accounts(user_id):
-            balance = await self._ledger.get_balance(user_id, account.id)
+            balance = balances.get(account.id, Decimal("0"))
             if account.type == AccountType.ASSET:
                 total_assets += balance
             elif account.type == AccountType.LIABILITY:

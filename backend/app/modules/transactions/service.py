@@ -40,6 +40,9 @@ class TransactionService:
     async def list_categories(self, user_id: uuid.UUID) -> list[Category]:
         return await self._categories.list_for_user(user_id)
 
+    async def list_categories_by_ids(self, category_ids: list[uuid.UUID]) -> list[Category]:
+        return await self._categories.list_by_ids(category_ids)
+
     async def _get_owned_category(self, user_id: uuid.UUID, category_id: uuid.UUID) -> Category:
         category = await self._categories.get_by_id(category_id)
         if category is None:
@@ -412,3 +415,18 @@ class TransactionService:
         # obrigação, não de um lançamento manual.
         side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
         return await self._ledger.sum_income_or_expense(user_id, side_type, start, end)
+
+    async def monthly_amounts_by_category(
+        self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
+    ) -> dict[uuid.UUID, Decimal]:
+        """A16: versão em lote de `monthly_amount` com `category_id` — uma
+        consulta agregada em vez de uma por categoria."""
+        return await self._transactions.sum_amounts_by_category(user_id, kind, start, end)
+
+    async def monthly_amounts_by_month_and_category(
+        self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
+    ) -> dict[tuple[date, uuid.UUID], Decimal]:
+        """A16: versão em lote de `monthly_amount` com `category_id` cobrindo
+        VÁRIOS meses de uma vez — uma consulta agregada por (mês, categoria)
+        em vez de uma por categoria por mês."""
+        return await self._transactions.sum_amounts_by_month_and_category(user_id, kind, start, end)

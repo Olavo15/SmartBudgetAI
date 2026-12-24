@@ -217,10 +217,13 @@ class DashboardService:
         points: list[NetWorthHistoryPoint] = []
         for month_start in month_starts:
             as_of = next_month(month_start) - timedelta(days=1)
+            # A16: uma consulta agregada por mês (todas as contas de uma
+            # vez) em vez de uma consulta por conta por mês.
+            balances = await self._ledger.get_balances_as_of(user_id, as_of)
             total_assets = Decimal("0")
             total_liabilities = Decimal("0")
             for account in accounts:
-                balance = await self._ledger.get_balance_as_of(user_id, account.id, as_of)
+                balance = balances.get(account.id, Decimal("0"))
                 if account.type == AccountType.ASSET:
                     total_assets += balance
                 elif account.type == AccountType.LIABILITY:
@@ -270,13 +273,16 @@ class DashboardService:
         current_month_start = month_starts[-1]
         current_month_end = next_month(current_month_start)
 
+        # A16: uma única consulta agregada por categoria em vez de uma
+        # consulta por categoria do usuário.
+        category_totals = await self._transactions.monthly_amounts_by_category(
+            user_id, TransactionKind.EXPENSE, current_month_start, current_month_end
+        )
         category_breakdown: list[CategorySpend] = []
         for category in await self._transactions.list_categories(user_id):
             if category.kind != CategoryKind.EXPENSE:
                 continue
-            amount = await self._transactions.monthly_amount(
-                user_id, TransactionKind.EXPENSE, current_month_start, current_month_end, category.id
-            )
+            amount = category_totals.get(category.id, Decimal("0"))
             if amount > 0:
                 category_breakdown.append(CategorySpend(category=category.name, amount=amount))
         category_breakdown.sort(key=lambda c: c.amount, reverse=True)

@@ -12,7 +12,6 @@ logger = logging.getLogger("app.smartai")
 from app.modules.accounts.domain import AccountType
 from app.modules.accounts.service import LedgerService
 from app.modules.behavior.service import BehaviorService
-from app.modules.cards.domain import InvoiceStatus
 from app.modules.cards.service import CardService
 from app.modules.categorization.service import CategorizationService
 from app.modules.debts.domain import InstallmentStatus
@@ -46,16 +45,18 @@ def _json_safe(value: Any) -> Any:
 async def _consultar_saldos(user_id: uuid.UUID, session: AsyncSession, **_: Any) -> dict:
     ledger = LedgerService(session)
     accounts = await ledger.list_accounts(user_id)
+    # A16: uma única consulta agregada para o saldo de todas as contas, em
+    # vez de uma consulta de saldo por conta.
+    balances = await ledger.get_balances(user_id)
     items = []
     for account in accounts:
         if account.type not in (AccountType.ASSET, AccountType.LIABILITY):
             continue
-        balance = await ledger.get_balance(user_id, account.id)
         items.append(
             {
                 "nome": account.name,
                 "tipo": "ativo" if account.type == AccountType.ASSET else "passivo",
-                "saldo": balance,
+                "saldo": balances.get(account.id, Decimal("0")),
                 "moeda": account.currency,
             }
         )
@@ -71,11 +72,14 @@ async def _consultar_despesas_mes(user_id: uuid.UUID, session: AsyncSession, **_
     month_end = next_month(month_start)
     total = await transactions.monthly_amount(user_id, TransactionKind.EXPENSE, month_start, month_end)
 
+    # A16: uma única consulta agregada por categoria, em vez de uma
+    # consulta de total por categoria do usuário.
+    totals_by_category = await transactions.monthly_amounts_by_category(
+        user_id, TransactionKind.EXPENSE, month_start, month_end
+    )
     categorias = []
     for category in await transactions.list_categories(user_id):
-        amount = await transactions.monthly_amount(
-            user_id, TransactionKind.EXPENSE, month_start, month_end, category.id
-        )
+        amount = totals_by_category.get(category.id, Decimal("0"))
         if amount > 0:
             categorias.append({"categoria": category.name, "valor": amount})
 
@@ -86,6 +90,11 @@ async def _consultar_dividas(user_id: uuid.UUID, session: AsyncSession, **_: Any
     debts = DebtService(session)
     items = []
     for debt in await debts.list_debts(user_id):
+        # Nota: ainda uma consulta de parcelas por dívida — listar o saldo
+        # devedor e o progresso de parcelas por dívida individualmente é
+        # inerente ao formato da resposta (uma dívida pode ter dezenas de
+        # parcelas, não compensa trazer todas de uma vez para todas as
+        # dívidas quando só o agregado por dívida importa aqui).
         installments = await debts.list_installments(user_id, debt.id)
         pending = [i for i in installments if i.status == InstallmentStatus.PENDING]
         saldo_devedor = sum((i.principal_component + i.interest_component for i in pending), Decimal("0"))
@@ -104,21 +113,21 @@ async def _consultar_dividas(user_id: uuid.UUID, session: AsyncSession, **_: Any
 async def _consultar_faturas(user_id: uuid.UUID, session: AsyncSession, **_: Any) -> dict:
     cards = CardService(session)
     items = []
-    for card in await cards.list_cards(user_id):
-        for invoice in await cards.list_invoices(user_id, card.id):
-            if invoice.status == InvoiceStatus.PAID:
-                continue
-            outstanding = await cards.invoice_outstanding_amount(user_id, invoice.id)
-            if outstanding <= 0:
-                continue
-            items.append(
-                {
-                    "cartao": card.name,
-                    "valor": outstanding,
-                    "vencimento": invoice.due_date,
-                    "fechamento": invoice.closing_date,
-                }
-            )
+    # A16: mesma consulta agregada usada pelo painel e pelas notificações
+    # (ver DashboardService._open_invoices_summary) em vez de "cartões ×
+    # faturas × 2" consultas (uma listagem de fatura por cartão, mais uma
+    # para o valor em aberto de cada fatura).
+    for invoice, card_name, outstanding in await cards.list_pending_invoices_due_by(user_id, date(9999, 12, 31)):
+        if outstanding <= 0:
+            continue
+        items.append(
+            {
+                "cartao": card_name,
+                "valor": outstanding,
+                "vencimento": invoice.due_date,
+                "fechamento": invoice.closing_date,
+            }
+        )
     return {"faturas_abertas": items}
 
 

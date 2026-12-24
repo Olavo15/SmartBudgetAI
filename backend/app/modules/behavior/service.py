@@ -49,18 +49,19 @@ class BehaviorService:
             cursor = add_months(cursor, -1)
         month_starts.reverse()
 
+        # A16: uma única consulta agregada por (mês, categoria) para todo o
+        # período, em vez de uma consulta por categoria POR mês (antes:
+        # categorias × 6 meses).
+        totals = await self._transactions.monthly_amounts_by_month_and_category(
+            user_id, TransactionKind.EXPENSE, month_starts[0], next_month(month_starts[-1])
+        )
+
         habits: list[CategoryHabit] = []
         for category in await self._transactions.list_categories(user_id):
             if category.kind != CategoryKind.EXPENSE:
                 continue
 
-            amounts: list[Decimal] = []
-            for month_start in month_starts:
-                month_end = next_month(month_start)
-                amount = await self._transactions.monthly_amount(
-                    user_id, TransactionKind.EXPENSE, month_start, month_end, category.id
-                )
-                amounts.append(amount)
+            amounts = [totals.get((month_start, category.id), Decimal("0")) for month_start in month_starts]
 
             current_month_amount = amounts[-1]
             previous_amounts = amounts[:-1]

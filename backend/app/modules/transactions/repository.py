@@ -104,3 +104,60 @@ class TransactionRepository:
             .where(*conditions)
         )
         return Decimal(result.scalar_one())
+
+    async def sum_amounts_by_category(
+        self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
+    ) -> dict[uuid.UUID, Decimal]:
+        """A16: mesma soma de `sum_amount`, mas agregada por categoria numa
+        única consulta (`GROUP BY`) — evita uma query por categoria (ver
+        orçamento mensal e o detalhamento por categoria dos relatórios, que
+        antes chamavam `sum_amount` uma vez para CADA categoria do
+        usuário)."""
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
+        result = await self._session.execute(
+            select(Transaction.category_id, func.coalesce(func.sum(func.abs(JournalLine.amount)), 0))
+            .select_from(Transaction)
+            .join(JournalEntry, Transaction.journal_entry_id == JournalEntry.id)
+            .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+            .join(Account, JournalLine.account_id == Account.id)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.kind == kind,
+                Account.type == side_type,
+                JournalEntry.occurred_on >= start,
+                JournalEntry.occurred_on < end,
+                Transaction.category_id.isnot(None),
+            )
+            .group_by(Transaction.category_id)
+        )
+        return {category_id: Decimal(total) for category_id, total in result.all()}
+
+    async def sum_amounts_by_month_and_category(
+        self, user_id: uuid.UUID, kind: TransactionKind, start: date, end: date
+    ) -> dict[tuple[date, uuid.UUID], Decimal]:
+        """A16: agregação por (mês, categoria) numa única consulta — evita
+        uma consulta por categoria POR mês (ver BehaviorService.
+        category_habits, que comparava até 6 meses de cada categoria do
+        usuário, uma consulta de cada vez). A chave do dicionário é o
+        primeiro dia do mês (UTC, igual a `JournalEntry.occurred_on`)."""
+        side_type = AccountType.EXPENSE if kind == TransactionKind.EXPENSE else AccountType.INCOME
+        month_start = func.date_trunc("month", JournalEntry.occurred_on).label("month_start")
+        result = await self._session.execute(
+            select(month_start, Transaction.category_id, func.coalesce(func.sum(func.abs(JournalLine.amount)), 0))
+            .select_from(Transaction)
+            .join(JournalEntry, Transaction.journal_entry_id == JournalEntry.id)
+            .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+            .join(Account, JournalLine.account_id == Account.id)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.kind == kind,
+                Account.type == side_type,
+                JournalEntry.occurred_on >= start,
+                JournalEntry.occurred_on < end,
+                Transaction.category_id.isnot(None),
+            )
+            .group_by(month_start, Transaction.category_id)
+        )
+        return {
+            (bucket.date(), category_id): Decimal(total) for bucket, category_id, total in result.all()
+        }

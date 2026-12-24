@@ -76,15 +76,24 @@ class PlanningService:
         month_end = next_month(month_start)
 
         budgets = await self._budgets.list_for_month(user_id, month_start)
+        # A16: duas consultas em lote (categorias + gasto por categoria) em
+        # vez de duas consultas POR orçamento do mês.
+        categories_by_id = {
+            category.id: category
+            for category in await self._transactions.list_categories_by_ids(
+                [budget.category_id for budget in budgets]
+            )
+        }
+        spent_by_category = await self._transactions.monthly_amounts_by_category(
+            user_id, TransactionKind.EXPENSE, month_start, month_end
+        )
         categories: list[CategoryBudget] = []
         budgeted_total = Decimal("0")
         spent_total = Decimal("0")
 
         for budget in budgets:
-            category = await self._transactions.get_category(user_id, budget.category_id)
-            spent = await self._transactions.monthly_amount(
-                user_id, TransactionKind.EXPENSE, month_start, month_end, budget.category_id
-            )
+            category = categories_by_id[budget.category_id]
+            spent = spent_by_category.get(budget.category_id, Decimal("0"))
             categories.append(
                 CategoryBudget(
                     budget=budget,
