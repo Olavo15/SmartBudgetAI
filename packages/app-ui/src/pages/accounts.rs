@@ -114,9 +114,25 @@ fn NetWorthTrend(points: Vec<NetWorthHistoryPoint>) -> Element {
                     div { class: "cashflow-bar-wrap",
                         div {
                             class: "cashflow-bar",
-                            style: "height: {bar_height(point.net_worth, max_amount)}%",
+                            style: "height: {bar_height(point.net_worth, max_amount)}%; min-height: {bar_min_height_px(point.net_worth)}px",
+                            title: "R$ {format_brl(point.net_worth)}",
                         }
+                        span { class: "cashflow-amount", "R$ {format_brl(point.net_worth)}" }
                         span { class: "cashflow-label", "{month_short_pt(point.month.month())}" }
+                    }
+                }
+            }
+            // U12: alternativa textual equivalente ao gráfico, para leitor
+            // de tela.
+            table { class: "visually-hidden",
+                caption { "Patrimônio líquido por mês, em formato de tabela" }
+                thead { tr { th { "Mês" } th { "Patrimônio líquido" } } }
+                tbody {
+                    for point in points.iter() {
+                        tr {
+                            td { "{month_short_pt(point.month.month())}/{point.month.year()}" }
+                            td { "R$ {format_brl(point.net_worth)}" }
+                        }
                     }
                 }
             }
@@ -126,14 +142,20 @@ fn NetWorthTrend(points: Vec<NetWorthHistoryPoint>) -> Element {
 
 fn bar_height(amount: Decimal, max_amount: Decimal) -> i64 {
     use rust_decimal::prelude::ToPrimitive;
-    if max_amount <= Decimal::ZERO {
-        return 4;
+    // U12: patrimônio zero (ou negativo) não mostra barra nenhuma, em vez
+    // de uma altura mínima fixa como se houvesse valor positivo.
+    if amount <= Decimal::ZERO || max_amount <= Decimal::ZERO {
+        return 0;
     }
-    ((amount.max(Decimal::ZERO) / max_amount) * Decimal::from(100))
-        .round()
-        .to_i64()
-        .unwrap_or(4)
-        .max(4)
+    ((amount / max_amount) * Decimal::from(100)).round().to_i64().unwrap_or(2).max(2)
+}
+
+fn bar_min_height_px(amount: Decimal) -> i64 {
+    if amount <= Decimal::ZERO {
+        0
+    } else {
+        4
+    }
 }
 
 #[component]

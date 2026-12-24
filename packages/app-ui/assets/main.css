@@ -867,6 +867,39 @@ button.link {
     width: 14px;
 }
 
+.chart-legend {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.8rem;
+    color: #9fb8b2;
+}
+
+.chart-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.chart-legend-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.chart-legend-swatch.income {
+    background: linear-gradient(180deg, #2ee6a8, #0ea876);
+}
+
+.chart-legend-swatch.expense {
+    background: linear-gradient(180deg, #ffb37a, #e08a3c);
+}
+
+.cashflow-amount.negative {
+    color: #e08a3c;
+}
+
 .highlight-card {
     padding: 0.75rem 1rem;
     border-radius: 10px;

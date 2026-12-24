@@ -173,9 +173,19 @@ fn CashflowChart(weeks: Vec<CashflowWeek>) -> Element {
                     span { class: "cashflow-amount", "R$ {format_brl(week.amount)}" }
                     div {
                         class: "cashflow-bar",
-                        style: "height: {bar_height(week.amount, max_amount)}%",
+                        style: "height: {bar_height(week.amount, max_amount)}%; min-height: {bar_min_height_px(week.amount)}px",
                     }
                     span { class: "cashflow-label", "{week.week_label}" }
+                }
+            }
+        }
+        // U12: alternativa textual equivalente ao gráfico, para leitor de tela.
+        table { class: "visually-hidden",
+            caption { "Saídas previstas por semana, em formato de tabela" }
+            thead { tr { th { "Semana" } th { "Valor" } } }
+            tbody {
+                for week in weeks.iter() {
+                    tr { td { "{week.week_label}" } td { "R$ {format_brl(week.amount)}" } }
                 }
             }
         }
@@ -183,11 +193,21 @@ fn CashflowChart(weeks: Vec<CashflowWeek>) -> Element {
 }
 
 fn bar_height(amount: Decimal, max_amount: Decimal) -> i64 {
-    if max_amount <= Decimal::ZERO {
-        return 4;
+    // U12: semana sem nada previsto (amount <= 0) não mostra barra, em vez
+    // de uma altura mínima fixa como se houvesse valor.
+    if amount <= Decimal::ZERO || max_amount <= Decimal::ZERO {
+        return 0;
     }
     let ratio = (amount / max_amount) * Decimal::from(100);
-    ratio.round().to_i64().unwrap_or(4).max(4)
+    ratio.round().to_i64().unwrap_or(2).max(2)
+}
+
+fn bar_min_height_px(amount: Decimal) -> i64 {
+    if amount <= Decimal::ZERO {
+        0
+    } else {
+        4
+    }
 }
 
 #[component]

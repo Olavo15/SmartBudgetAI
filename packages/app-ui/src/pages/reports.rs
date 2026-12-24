@@ -281,14 +281,51 @@ fn MonthlyBars(months: Vec<MonthlyTotals>) -> Element {
         .fold(Decimal::ZERO, |acc, v| if v > acc { v } else { acc });
 
     rsx! {
+        // U12: legenda explícita (as barras eram só verde/laranja, sem
+        // texto nenhum dizendo qual é qual — WCAG 1.4.1).
+        div { class: "chart-legend",
+            span { class: "chart-legend-item", span { class: "chart-legend-swatch income" } "Receita" }
+            span { class: "chart-legend-item", span { class: "chart-legend-swatch expense" } "Despesa" }
+        }
         div { class: "cashflow-chart",
             for month in months.iter() {
                 div { class: "cashflow-bar-wrap",
                     div { class: "monthly-bar-pair",
-                        div { class: "cashflow-bar income", style: "height: {bar_height(month.income, max_amount)}%" }
-                        div { class: "cashflow-bar expense", style: "height: {bar_height(month.expense, max_amount)}%" }
+                        div {
+                            class: "cashflow-bar income",
+                            style: "height: {bar_height(month.income, max_amount)}%; min-height: {bar_min_height_px(month.income)}px",
+                            title: "Receita: R$ {format_brl(month.income)}",
+                        }
+                        div {
+                            class: "cashflow-bar expense",
+                            style: "height: {bar_height(month.expense, max_amount)}%; min-height: {bar_min_height_px(month.expense)}px",
+                            title: "Despesa: R$ {format_brl(month.expense)}",
+                        }
                     }
+                    // U12: valor visível (não só a altura da barra) — sem
+                    // isso, o valor exato só dava para ver passando o mouse
+                    // (title), inacessível a toque/teclado.
+                    span { class: "cashflow-amount", "R$ {format_brl(month.income)}" }
+                    span { class: "cashflow-amount negative", "R$ {format_brl(month.expense)}" }
                     span { class: "cashflow-label", "{month_short_pt(month.month.month())}" }
+                }
+            }
+        }
+        // U12: alternativa textual equivalente ao gráfico, para leitor de
+        // tela (WCAG 1.1.1) — as barras sozinhas não têm nenhum texto
+        // associado que um leitor de tela consiga anunciar.
+        table { class: "visually-hidden",
+            caption { "Receitas e despesas por mês, em formato de tabela" }
+            thead {
+                tr { th { "Mês" } th { "Receita" } th { "Despesa" } }
+            }
+            tbody {
+                for month in months.iter() {
+                    tr {
+                        td { "{month_short_pt(month.month.month())}/{month.month.year()}" }
+                        td { "R$ {format_brl(month.income)}" }
+                        td { "R$ {format_brl(month.expense)}" }
+                    }
                 }
             }
         }
@@ -296,10 +333,21 @@ fn MonthlyBars(months: Vec<MonthlyTotals>) -> Element {
 }
 
 fn bar_height(amount: Decimal, max_amount: Decimal) -> i64 {
-    if max_amount <= Decimal::ZERO {
-        return 4;
+    // U12: mês sem movimento (amount <= 0) não mostra barra nenhuma — antes,
+    // o `.max(4)`/`return 4` davam uma altura mínima mesmo para valor zero,
+    // como se houvesse gasto/receita onde não há nenhum.
+    if amount <= Decimal::ZERO || max_amount <= Decimal::ZERO {
+        return 0;
     }
-    ((amount / max_amount) * Decimal::from(100)).round().to_i64().unwrap_or(4).max(4)
+    ((amount / max_amount) * Decimal::from(100)).round().to_i64().unwrap_or(2).max(2)
+}
+
+fn bar_min_height_px(amount: Decimal) -> i64 {
+    if amount <= Decimal::ZERO {
+        0
+    } else {
+        4
+    }
 }
 
 #[component]
