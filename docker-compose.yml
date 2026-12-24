@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: smartbudget
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz do projeto}
+      POSTGRES_DB: smartbudget
+    # A11: publicado só no loopback da própria máquina — "0.0.0.0:5432"
+    # (o padrão do Docker ao mapear "5432:5432") expõe o Postgres em
+    # QUALQUER interface de rede da máquina (ex.: a rede local/Wi-Fi), não
+    # só localhost. Continua acessível de dentro de outros contêineres da
+    # mesma rede do compose (ex.: o serviço `api`) por nome de serviço,
+    # independente deste mapeamento de porta.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartbudget"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env da raiz do projeto}
+    # A11: sem senha, qualquer processo com acesso à porta (ver nota do
+    # Postgres acima sobre o bind em loopback) podia ler/escrever as
+    # chaves de rate limit sem autenticação nenhuma.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://smartbudget:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz do projeto}@postgres:5432/smartbudget
+      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env da raiz do projeto}@redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # D6: processo separado do `api` para os jobs agendados (ver
+  # app/workers/scheduler.py) — um deploy/restart/crash da API não deve
+  # fazer o job mensal, por exemplo, deixar de rodar no horário certo.
+  scheduler:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://smartbudget:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz do projeto}@postgres:5432/smartbudget
+      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env da raiz do projeto}@redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: python -m app.workers.scheduler
+
+volumes:
+  pgdata:

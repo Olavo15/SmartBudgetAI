@@ -1,0 +1,29 @@
+[workspace]
+# Workspace Cargo independente, deliberadamente fora do workspace raiz
+# (ver Cargo.toml raiz e apps/mobile/README.md).
+
+[package]
+name = "mobile"
+version = "0.1.0"
+edition = "2021"
+
+# BL-08: o nome exibido do app Android vem do nome do BINÁRIO (não do
+# pacote), convertido para PascalCase por `dx` — sem este `[[bin]]`, o
+# binário herdava o nome do pacote ("mobile") e o app aparecia instalado
+# como "Mobile", com ícone e identidade de exemplo. Mantém `[package].name`
+# como "mobile" (só a identidade/nome do pacote), mas isso muda o caminho
+# de saída do build para `target/dx/smart_budget_ai/...` — ver README.md.
+[[bin]]
+name = "smart_budget_ai"
+path = "src/main.rs"
+
+[dependencies]
+dioxus = { version = "=0.7.10", features = ["mobile"] }
+app-core = { path = "../../packages/app-core" }
+app-ui = { path = "../../packages/app-ui" }
+uuid = { version = "1", features = ["serde", "v4", "js"] }
+rust_decimal = { version = "1", features = ["serde-str"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[features]
+default = []

@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["apps/web", "packages/app-core", "packages/app-ui"]
+# apps/mobile e apps/desktop são workspaces Cargo independentes (ver seus
+# próprios Cargo.toml): exigem toolchain Android/iOS ou GTK/WebKit no host
+# (fallback de desktop do Dioxus) não disponíveis por padrão neste ambiente;
+# veja apps/mobile/README.md e apps/desktop/README.md. Mantê-los fora deste
+# workspace evita que `dx serve`/`cargo check` na raiz os alcancem (eles
+# precisam de um alvo nativo, não wasm32), e evita o bug do dx-cli 0.7.x ao
+# resolver `default-members` como caminho relativo ao cwd em vez da raiz do
+# workspace.
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4", "js"] }
+rust_decimal = { version = "1", features = ["serde-str"] }
+chrono = { version = "0.4", features = ["serde"] }

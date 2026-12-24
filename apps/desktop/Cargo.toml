@@ -1,0 +1,15 @@
+[workspace]
+# Workspace Cargo independente, deliberadamente fora do workspace raiz
+# (ver Cargo.toml raiz e apps/desktop/README.md): o renderer "desktop" do
+# Dioxus (wry) exige um alvo nativo com GTK3/WebKit instalados no host,
+# incompatível com o `cargo check --target wasm32-unknown-unknown` usado
+# na raiz para o app web.
+
+[package]
+name = "desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+dioxus = { version = "=0.7.10", features = ["desktop"] }
+app-ui = { path = "../../packages/app-ui" }
