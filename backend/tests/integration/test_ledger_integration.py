@@ -345,3 +345,46 @@ async def test_zero_or_missing_initial_balance_does_not_create_opening_balance_a
 
     accounts = await ledger.list_accounts(user.id)
     assert not any(a.type == AccountType.EQUITY for a in accounts)
+
+
+@pytest.mark.asyncio
+async def test_post_entry_rejects_currency_that_does_not_match_the_account(db_session: AsyncSession):
+    """D5: uma conta em BRL aceitava despesa lançada em USD — patrimônio e
+    despesas passavam a somar moedas diferentes como se fossem a mesma
+    unidade."""
+    user = await _make_user(db_session, "valeria-moeda@example.com")
+    ledger = LedgerService(db_session)
+
+    wallet = await ledger.create_account(user.id, "Carteira", AccountType.ASSET)
+    expense = await ledger.create_account(user.id, "Mercado", AccountType.EXPENSE)
+
+    with pytest.raises(ValidationAppError):
+        await ledger.post_entry(
+            user.id,
+            "Compra em dólar numa conta em reais",
+            occurred_on=date(2026, 12, 1),
+            lines=[
+                PostedLine(expense.id, Decimal("50.00"), "USD"),
+                PostedLine(wallet.id, Decimal("-50.00"), "USD"),
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_opening_balance_account_is_separate_per_currency(db_session: AsyncSession):
+    """D5: a conta de patrimônio inicial em BRL não pode ser reaproveitada
+    para o saldo inicial de uma conta em outra moeda — misturaria moedas
+    na mesma conta de patrimônio."""
+    user = await _make_user(db_session, "wagner-moedas@example.com")
+    ledger = LedgerService(db_session)
+
+    await ledger.create_account(user.id, "Carteira", AccountType.ASSET, initial_balance=Decimal("100.00"))
+    await ledger.create_account(
+        user.id, "Conta em dólar", AccountType.ASSET, currency="USD", initial_balance=Decimal("50.00")
+    )
+
+    accounts = await ledger.list_accounts(user.id)
+    equity_accounts = {a.currency: a for a in accounts if a.type == AccountType.EQUITY}
+    assert set(equity_accounts) == {"BRL", "USD"}
+    assert await ledger.get_balance(user.id, equity_accounts["BRL"].id) == Decimal("100.00")
+    assert await ledger.get_balance(user.id, equity_accounts["USD"].id) == Decimal("50.00")

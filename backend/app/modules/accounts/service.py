@@ -69,15 +69,19 @@ class LedgerService:
         """Pública (não só uso interno de create_account): A15 reaproveita
         para "dívida já existente" (DebtService.create_debt), com o mesmo
         raciocínio de "Quanto você tem hoje?" — um passivo que já existia
-        antes de começar a usar o app não é dinheiro novo entrando em caixa."""
-        existing = await self._accounts.get_by_name_and_type(
-            user_id, OPENING_BALANCE_ACCOUNT_NAME, AccountType.EQUITY
-        )
+        antes de começar a usar o app não é dinheiro novo entrando em caixa.
+
+        D5: o nome inclui a moeda fora de BRL — sem isso, a conta de
+        patrimônio inicial em BRL (a primeira a existir, quase sempre) era
+        devolvida também para uma conta nova em outra moeda, e o lançamento
+        seguinte quebraria a checagem de moeda de `post_entry` (ou, antes
+        dela existir, misturava moedas nessa conta de patrimônio em
+        silêncio)."""
+        name = OPENING_BALANCE_ACCOUNT_NAME if currency == "BRL" else f"{OPENING_BALANCE_ACCOUNT_NAME} ({currency})"
+        existing = await self._accounts.get_by_name_and_type(user_id, name, AccountType.EQUITY)
         if existing is not None:
             return existing
-        account = Account(
-            user_id=user_id, name=OPENING_BALANCE_ACCOUNT_NAME, type=AccountType.EQUITY, currency=currency
-        )
+        account = Account(user_id=user_id, name=name, type=AccountType.EQUITY, currency=currency)
         self._accounts.add(account)
         await self._db.flush()
         return account
@@ -150,6 +154,17 @@ class LedgerService:
         domain_lines: list[LineInput] = []
         for line in lines:
             account = await self.get_account(user_id, line.account_id)
+            # D5: nenhuma validação impedia lançar uma despesa em USD contra
+            # uma conta em BRL — o patrimônio líquido e o total de despesas
+            # passavam a somar moedas diferentes como se fossem a mesma
+            # unidade. Sem conversão de câmbio implementada, a única opção
+            # segura é recusar o lançamento quando a moeda informada não é
+            # exatamente a moeda cadastrada da conta.
+            if line.currency != account.currency:
+                raise ValidationAppError(
+                    f'A conta "{account.name}" é em {account.currency}, mas o lançamento foi '
+                    f"enviado em {line.currency}."
+                )
             domain_lines.append(
                 LineInput(
                     account_id=line.account_id,
